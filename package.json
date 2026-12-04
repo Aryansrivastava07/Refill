@@ -1,8 +1,8 @@
 {
-  "name": "referfill",
+  "name": "refill",
   "version": "2.0.0",
   "private": true,
-  "description": "referFill — Social-to-Application Job Workspace & 1-Click Morning Action Queue",
+  "description": "Refill — Social-to-Application Job Workspace & 1-Click Morning Action Queue",
   "workspaces": [
     "api",
     "web"

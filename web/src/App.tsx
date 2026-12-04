@@ -20,13 +20,13 @@ function route() {
   return tabs.some(tab => tab.id === id) ? id : ''
 }
 function stored(key: string, fallback: string) {
-  try { return localStorage.getItem('referfill.demo.' + key) ?? localStorage.getItem('clipqueue.demo.' + key) ?? fallback } catch { return fallback }
+  try { return localStorage.getItem('refill.demo.' + key) ?? localStorage.getItem('referfill.demo.' + key) ?? localStorage.getItem('clipqueue.demo.' + key) ?? fallback } catch { return fallback }
 }
 function save(key: string, value: string) {
-  try { localStorage.setItem('referfill.demo.' + key, value) } catch { /* Continue in memory. */ }
+  try { localStorage.setItem('refill.demo.' + key, value) } catch { /* Continue in memory. */ }
 }
 function Brand() {
-  return <a className="brand" href="#" aria-label="referFill home"><span className="brandmark"><Layers3 size={21}/></span>referFill</a>
+  return <a className="brand" href="#" aria-label="Refill home"><span className="brandmark"><Layers3 size={21}/></span>Refill</a>
 }
 function Company({ job }: { job: Job }) {
   return <span aria-hidden="true" className={'company c-' + job.id}>{job.company.slice(0, 1)}</span>
@@ -37,9 +37,9 @@ function Landing({ account }: { account: () => void }) {
       <h1>Save the lead.<br/><em>Make your move.</em></h1>
       <p>Turn saved hiring Reels and ATS boards into a 60-second morning application queue, with a tailored draft for every role.</p>
       <div className="actions"><a className="button primary" href="#queue"><PanelTop/>Try Interactive Demo</a><button onClick={account}>Sign In / Create Account</button></div><small>No sign-up or API key needed for the demo.</small></div>
-      <div className="poster"><div className="poster-top"><Sunrise/> Morning edition <span>09:00 IST</span></div><div className="sun-art" aria-hidden="true"><div/></div><div className="sheet"><div className="spread"><h2>Morning queue</h2><span className="badge">6 leads</span></div>{jobs.slice(0, 3).map(job => <div className="preview-row" key={job.id}><Company job={job}/><div><strong>{job.role}</strong><small>{job.company} · {job.source}</small></div><b>{job.score}%</b></div>)}</div><div className="poster-foot">Sample workspace <span>referFill / Daily</span></div></div>
+      <div className="poster"><div className="poster-top"><Sunrise/> Morning edition <span>09:00 IST</span></div><div className="sun-art" aria-hidden="true"><div/></div><div className="sheet"><div className="spread"><h2>Morning queue</h2><span className="badge">6 leads</span></div>{jobs.slice(0, 3).map(job => <div className="preview-row" key={job.id}><Company job={job}/><div><strong>{job.role}</strong><small>{job.company} · {job.source}</small></div><b>{job.score}%</b></div>)}</div><div className="poster-foot">Sample workspace <span>Refill / Daily</span></div></div>
     </section>
-    <section className="pipeline" aria-label="How referFill works">{[
+    <section className="pipeline" aria-label="How Refill works">{[
       { icon: Instagram, title: 'Capture a hiring post', text: 'Keep the role, company and apply link from a saved Reel together.' },
       { icon: SlidersHorizontal, title: 'Review your matches', text: 'See how each opportunity fits your skills and work preferences.' },
       { icon: Send, title: 'Send your next application', text: 'Review a personal pitch, copy a referral or open the company portal.' },

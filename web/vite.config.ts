@@ -6,7 +6,7 @@ function seoPlugin(): Plugin {
   const siteUrl = (process.env.VITE_SITE_URL ?? '').trim().replace(/\/+$/, '');
 
   return {
-    name: 'referfill-seo',
+    name: 'refill-seo',
     transformIndexHtml(html) {
       if (!siteUrl) return html;
       const tags: HtmlTagDescriptor[] = [

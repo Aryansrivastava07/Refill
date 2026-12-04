@@ -10,7 +10,7 @@ import { HttpError, handle } from '../middleware/errorHandler.js';
 
 const derive = promisify(scrypt);
 const publicFields = { id: true, name: true, email: true, geminiKeyLast4: true } as const;
-const cookie = 'referfill_session';
+const cookie = 'refill_session';
 const cookieOptions: CookieOptions = { httpOnly: true, secure: env.NODE_ENV === 'production', sameSite: env.SESSION_CROSS_SITE ? 'none' : 'lax', path: '/api' };
 const lifetime = 7 * 86400000;
 const credentials = z.object({ email: z.string().trim().email().max(254).toLowerCase(), password: z.string().min(1).max(256) });

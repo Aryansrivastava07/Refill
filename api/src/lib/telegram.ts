@@ -24,7 +24,7 @@ export async function digests(now = new Date()) {
     const claim = await prisma.user.updateMany({ where: { ...due, id: user.id, telegramChatId: user.telegramChatId }, data: { lastDigestDay: day } });
     if (!claim.count) continue;
     try {
-      await reply(user.telegramChatId!, ['Your referFill morning queue', ...top.map(i => i.jobLead.role + ' at ' + i.jobLead.company + ' · ' + i.matchScore + '%'), env.CORS_ORIGIN.split(',')[0].trim() + '/#account/queue'].join('\n'));
+      await reply(user.telegramChatId!, ['Your Refill morning queue', ...top.map(i => i.jobLead.role + ' at ' + i.jobLead.company + ' · ' + i.matchScore + '%'), env.CORS_ORIGIN.split(',')[0].trim() + '/#account/queue'].join('\n'));
       sent++;
     } catch (error) {
       failures++;

@@ -24,7 +24,7 @@ export async function request<T>(path: string, method = 'GET', body?: unknown): 
   let res: Response
   try {
     res = await fetch(API_BASE + '/api/' + path, {
-      credentials: 'include', method, headers: method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-ReferFill-Request': '1' },
+      credentials: 'include', method, headers: method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-Refill-Request': '1' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch { throw new ApiError(0, 'Cannot reach the API. Check your connection and try again.') }

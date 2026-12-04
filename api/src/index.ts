@@ -33,7 +33,7 @@ export function createApp() {
   app.use(['/api/auth', '/api/workspace'], (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
-        (req.headers['x-referfill-request'] !== '1' || (req.headers.origin && !env.CORS_ORIGIN.split(',').map(s => s.trim()).includes(req.headers.origin)))) {
+        (req.headers['x-refill-request'] !== '1' || (req.headers.origin && !env.CORS_ORIGIN.split(',').map(s => s.trim()).includes(req.headers.origin)))) {
       res.status(403).json({ error: 'Invalid request origin.' });
       return;
     }
@@ -59,5 +59,5 @@ export function createApp() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  createApp().listen(env.PORT, () => console.log('referFill API listening on port ' + env.PORT));
+  createApp().listen(env.PORT, () => console.log('Refill API listening on port ' + env.PORT));
 }

@@ -46,7 +46,7 @@ async function processMessage(msg: z.infer<typeof message>, chat: string) {
     const result = await prisma.user.updateMany({ where: { telegramLinkCode: codeHash(code), telegramLinkExpiresAt: { gt: new Date() }, telegramChatId: null }, data: { telegramChatId: chat, telegramUsername: msg.chat.username || null, telegramLinkCode: null, telegramLinkExpiresAt: null } });
     return result.count ? 'Linked. Forward a hiring post, Reel URL or short MP4 to save a lead.' : 'Code invalid or expired. Generate another in Integrations.';
   }
-  if (!user || text === '/start') return user ? 'Forward a hiring post to capture a lead.' : 'Open referFill Integrations and send the six-digit linking code here.';
+  if (!user || text === '/start') return user ? 'Forward a hiring post to capture a lead.' : 'Open Refill Integrations and send the six-digit linking code here.';
   const url = text.match(/https?:\/\/[^\s<>]+/i)?.[0];
   let file;
   if (msg.video) {
@@ -63,5 +63,5 @@ async function processMessage(msg: z.infer<typeof message>, chat: string) {
   const input = captureSchema.safeParse({ url, text: text && text !== url ? text : undefined, file });
   if (!input.success) return 'Forward a hiring post, public URL, or MP4 clip.';
   await captureLead(user.id, input.data, true);
-  return 'Saved to your referFill workspace.';
+  return 'Saved to your Refill workspace.';
 }

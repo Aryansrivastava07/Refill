@@ -4,9 +4,9 @@ async function sync(connection) {
   const api = new URL(connection);
   const token = api.hash.slice(1);
   if (!/^[a-f0-9]{64}$/.test(token) || api.pathname !== '/' || api.search || api.username || api.password ||
-      !(api.protocol === 'https:' || (api.protocol === 'http:' && ['localhost','127.0.0.1'].includes(api.hostname)))) throw Error('Paste the pairing string from referFill Integrations.');
+      !(api.protocol === 'https:' || (api.protocol === 'http:' && ['localhost','127.0.0.1'].includes(api.hostname)))) throw Error('Paste the pairing string from Refill Integrations.');
   const response = await fetch(api.origin + '/api/extension/profile', { headers: { Authorization: 'Bearer ' + token }, credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000) });
-  if (!response.ok) throw Error(response.status === 404 ? 'Parse your resume in referFill first.' : 'Check the connection or generate a new pairing string.');
+  if (!response.ok) throw Error(response.status === 404 ? 'Parse your resume in Refill first.' : 'Check the connection or generate a new pairing string.');
   return response.json();
 }
 async function display() {
@@ -38,7 +38,7 @@ el('fill').onclick = () => perform(async () => {
   if (!tab?.url || !hosts.has(new URL(tab.url).hostname) || new URL(tab.url).protocol !== 'https:') throw Error('Open a supported application page first.');
   const {connection} = await chrome.storage.local.get('connection');
   const profile = await sync(connection);
-  const result = await chrome.tabs.sendMessage(tab.id, {type:'REFERFILL_FILL',profile}, {frameId:0}).catch(() => {throw Error('Refresh the application page and try again.');});
+  const result = await chrome.tabs.sendMessage(tab.id, {type:'REFILL_FILL',profile}, {frameId:0}).catch(() => {throw Error('Refresh the application page and try again.');});
   return result.count + ' empty fields filled. Review your application before submitting.';
 });
 display().catch(() => {el('status').textContent = 'Unable to access extension storage.';});

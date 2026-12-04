@@ -9,7 +9,7 @@
     'portfolio':'portfolioUrl','portfolio url':'portfolioUrl','website':'portfolioUrl','personal website':'portfolioUrl','urls portfolio':'portfolioUrl'
   };
   chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
-    if (sender.id !== chrome.runtime.id || message.type !== 'REFERFILL_FILL' || !message.profile) return;
+    if (sender.id !== chrome.runtime.id || message.type !== 'REFILL_FILL' || !message.profile) return;
     const profile = message.profile;
     const names = (profile.fullName || '').trim().split(/\s+/);
     const values = {...profile,first:names[0],last:names.slice(1).join(' ')};

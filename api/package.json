@@ -1,5 +1,5 @@
 {
-  "name": "@referfill/api",
+  "name": "@refill/api",
   "version": "2.0.0",
   "private": true,
   "type": "module",

@@ -4,7 +4,7 @@
   <circle cx="940" cy="180" r="110" fill="#eabc63" opacity="0.9" />
   <rect x="96" y="108" width="44" height="44" rx="10" fill="#254d39" />
   <path d="M118 118l-11 5.5 11 5.5 11-5.5-11-5.5Zm-11 11.5 11 5.5 11-5.5m-22 6 11 5.5 11-5.5" stroke="#e7f6d9" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="156" y="140" font-family="Inter, Segoe UI, sans-serif" font-size="32" font-weight="750" fill="#192b24" letter-spacing="-1">referFill</text>
+  <text x="156" y="140" font-family="Inter, Segoe UI, sans-serif" font-size="32" font-weight="750" fill="#192b24" letter-spacing="-1">Refill</text>
   <text x="96" y="210" font-family="Courier New, monospace" font-size="18" font-weight="700" fill="#254d39" letter-spacing="2">MORNING APPLICATION WORKSPACE</text>
   <text x="96" y="295" font-family="Georgia, serif" font-size="68" fill="#192b24" letter-spacing="-2">Save the lead.</text>
   <text x="96" y="370" font-family="Georgia, serif" font-size="68" font-style="italic" fill="#254d39" letter-spacing="-2">Make your move.</text>

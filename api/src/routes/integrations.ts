@@ -47,6 +47,6 @@ export const extensionProfile = handle(async (req, res) => {
     fullName: true, email: true, phone: true, location: true, linkedinUrl: true, githubUrl: true, portfolioUrl: true,
   } } } });
   if (!user) throw new HttpError(401, 'Pair the extension again in Integrations.');
-  if (!user.profile) throw new HttpError(404, 'Parse your resume in referFill first.');
+  if (!user.profile) throw new HttpError(404, 'Parse your resume in Refill first.');
   res.json(user.profile);
 });

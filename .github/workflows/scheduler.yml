@@ -1,4 +1,4 @@
-name: referFill Scheduler
+name: Refill Scheduler
 on:
   schedule:
     - cron: '30 17 * * *' # 23:00 IST
@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     concurrency:
-      group: referfill-${{ inputs.job || (github.event.schedule == '30 17 * * *' && 'nightly-crawl' || 'morning-digest') }}
+      group: refill-${{ inputs.job || (github.event.schedule == '30 17 * * *' && 'nightly-crawl' || 'morning-digest') }}
       cancel-in-progress: false
     env:
       API_BASE_URL: ${{ secrets.API_BASE_URL }}

@@ -26,7 +26,7 @@ const csvList = (defaultValue: string) =>
 const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  DATABASE_URL: z.string().min(1).default('postgresql://postgres:postgres@localhost:5432/referfill?schema=public'),
+  DATABASE_URL: z.string().min(1).default('postgresql://postgres:postgres@localhost:5432/refill?schema=public'),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   JWT_SECRET: z.string().min(16).default('dev-jwt-secret-change-in-production-0000'),
   ENCRYPTION_KEY: z

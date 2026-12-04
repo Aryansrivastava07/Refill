@@ -1,6 +1,6 @@
 {
-  "name": "referFill",
-  "short_name": "referFill",
+  "name": "Refill",
+  "short_name": "Refill",
   "description": "Turn saved hiring Reels and ATS boards into a 60-second morning application queue.",
   "start_url": "/",
   "display": "standalone",

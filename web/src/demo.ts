@@ -42,7 +42,7 @@ type Entry = { status: Status, until?: number }
 export type Entries = Record<string, Entry>
 export function readEntries(): Entries {
   try {
-    const saved = JSON.parse(localStorage.getItem('referfill.demo.queue.v1') || localStorage.getItem('clipqueue.demo.queue.v1') || '{}')
+    const saved = JSON.parse(localStorage.getItem('refill.demo.queue.v1') || localStorage.getItem('referfill.demo.queue.v1') || localStorage.getItem('clipqueue.demo.queue.v1') || '{}')
     return Object.fromEntries(jobs.flatMap(({ id }) => {
       const entry = saved?.[id]
       if (!entry || !['Queued', 'Applied', 'Skipped', 'Snoozed'].includes(entry.status)) return []
