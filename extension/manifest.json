@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "referFill ATS Autofill",
+  "version": "2.0.0",
+  "description": "Autofill Greenhouse, Lever, and Ashby job applications using your synced referFill candidate profile. Never auto-submits.",
+  "permissions": [
+    "activeTab",
+    "storage"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "referFill ATS Autofill"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://boards.greenhouse.io/*",
+        "https://job-boards.greenhouse.io/*",
+        "https://jobs.lever.co/*",
+        "https://jobs.ashbyhq.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

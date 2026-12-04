@@ -1,0 +1,61 @@
+import dotenv from 'dotenv';
+import { fileURLToPath } from 'node:url';
+dotenv.config({ path: [fileURLToPath(new URL('../../../.env', import.meta.url)), fileURLToPath(new URL('../../.env', import.meta.url))] });
+import { z } from 'zod';
+
+const boolFlag = (defaultValue: boolean) =>
+  z
+    .string()
+    .optional()
+    .transform((val) => {
+      if (val === undefined || val === '') return defaultValue;
+      return val.toLowerCase() === 'true' || val === '1';
+    });
+
+const csvList = (defaultValue: string) =>
+  z
+    .string()
+    .optional()
+    .transform((val) =>
+      (val ?? defaultValue)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+
+const envSchema = z.object({
+  PORT: z.coerce.number().int().positive().default(4000),
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DATABASE_URL: z.string().min(1).default('postgresql://postgres:postgres@localhost:5432/referfill?schema=public'),
+  CORS_ORIGIN: z.string().default('http://localhost:5173'),
+  JWT_SECRET: z.string().min(16).default('dev-jwt-secret-change-in-production-0000'),
+  ENCRYPTION_KEY: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, 'ENCRYPTION_KEY must be a 64-char hex string (32 bytes)')
+    .default('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'),
+  CRON_SECRET: z.string().min(8).default('dev-cron-secret-change-me'),
+  SESSION_CROSS_SITE: boolFlag(false),
+  GEMINI_MODEL: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('gemini-3.5-flash'),
+  GEMINI_API_KEY: z.string().optional().default(''),
+
+  // Backend-only source feature flags (never exposed as internal debug notes in UI)
+  ENABLE_GREENHOUSE: boolFlag(true),
+  ENABLE_LEVER: boolFlag(true),
+  ENABLE_ASHBY: boolFlag(true),
+  ENABLE_HIMALAYAS: boolFlag(true),
+  ENABLE_REMOTIVE: boolFlag(true),
+  GREENHOUSE_SLUGS: csvList('groww,gitlab'),
+  LEVER_SLUGS: csvList('meesho'),
+  ASHBY_SLUGS: csvList('linear,perplexity'),
+
+  TELEGRAM_BOT_USERNAME: z.string().regex(/^[a-zA-Z0-9_]*$/).default(''),
+  TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
+  TELEGRAM_WEBHOOK_SECRET: z.string().optional().default(''),
+});
+
+export const env = envSchema.parse(process.env);
+
+if (env.NODE_ENV === 'production' && (env.ENCRYPTION_KEY === '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' || env.CRON_SECRET.startsWith('dev-') || env.CRON_SECRET.startsWith('replace-with'))) {
+  throw new Error('Configure production ENCRYPTION_KEY and CRON_SECRET.');
+}
+if (env.SESSION_CROSS_SITE && env.NODE_ENV !== 'production') throw new Error('Cross-site sessions require production HTTPS.');

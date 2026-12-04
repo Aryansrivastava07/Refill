@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+web/dist/
+api/dist/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Prisma & SQLite/logs
+*.log
+npm-debug.log*
+api/prisma/*.db
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

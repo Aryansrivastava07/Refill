@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <rect width="1200" height="630" fill="#f8f9f6" />
+  <rect x="48" y="48" width="1104" height="534" rx="24" fill="#dcebd3" stroke="#adc5a5" stroke-width="2" />
+  <circle cx="940" cy="180" r="110" fill="#eabc63" opacity="0.9" />
+  <rect x="96" y="108" width="44" height="44" rx="10" fill="#254d39" />
+  <path d="M118 118l-11 5.5 11 5.5 11-5.5-11-5.5Zm-11 11.5 11 5.5 11-5.5m-22 6 11 5.5 11-5.5" stroke="#e7f6d9" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="156" y="140" font-family="Inter, Segoe UI, sans-serif" font-size="32" font-weight="750" fill="#192b24" letter-spacing="-1">referFill</text>
+  <text x="96" y="210" font-family="Courier New, monospace" font-size="18" font-weight="700" fill="#254d39" letter-spacing="2">MORNING APPLICATION WORKSPACE</text>
+  <text x="96" y="295" font-family="Georgia, serif" font-size="68" fill="#192b24" letter-spacing="-2">Save the lead.</text>
+  <text x="96" y="370" font-family="Georgia, serif" font-size="68" font-style="italic" fill="#254d39" letter-spacing="-2">Make your move.</text>
+  <text x="96" y="438" font-family="Inter, Segoe UI, sans-serif" font-size="24" fill="#315737">Turn hiring Reels and ATS boards into a 60-second morning queue</text>
+  <text x="96" y="474" font-family="Inter, Segoe UI, sans-serif" font-size="24" fill="#315737">with 1-click Gmail pitches, referral DMs, and ATS autofill.</text>
+  <rect x="740" y="220" width="356" height="296" rx="14" fill="#fcfff9" stroke="#96af96" stroke-width="2" />
+  <text x="768" y="264" font-family="Georgia, serif" font-size="28" fill="#20352a">Morning queue</text>
+  <rect x="990" y="242" width="78" height="28" rx="14" fill="#e6f0df" />
+  <text x="1008" y="261" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#315737">6 leads</text>
+  <line x1="768" y1="286" x2="1068" y2="286" stroke="#d5dfd2" />
+  <text x="768" y="324" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#192b24">Frontend Engineer</text>
+  <text x="768" y="348" font-family="Inter, sans-serif" font-size="14" fill="#566a59">Linear · Ashby</text>
+  <text x="1032" y="336" font-family="monospace" font-size="16" font-weight="700" fill="#32603c">96%</text>
+  <line x1="768" y1="368" x2="1068" y2="368" stroke="#d5dfd2" />
+  <text x="768" y="404" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#192b24">Product Engineer</text>
+  <text x="768" y="428" font-family="Inter, sans-serif" font-size="14" fill="#566a59">Razorpay · Instagram Reel</text>
+  <text x="1032" y="416" font-family="monospace" font-size="16" font-weight="700" fill="#32603c">94%</text>
+  <line x1="768" y1="448" x2="1068" y2="448" stroke="#d5dfd2" />
+  <text x="768" y="484" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#192b24">UI Engineer</text>
+  <text x="768" y="504" font-family="Inter, sans-serif" font-size="14" fill="#566a59">Postman · Greenhouse</text>
+  <text x="1032" y="494" font-family="monospace" font-size="16" font-weight="700" fill="#32603c">92%</text>
+</svg>

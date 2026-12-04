@@ -1,0 +1,198 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SourceType {
+  INSTAGRAM_REEL
+  TELEGRAM_POST
+  LINKEDIN_URL
+  MANUAL
+  GREENHOUSE
+  LEVER
+  ASHBY
+  HIMALAYAS
+  REMOTIVE
+}
+
+enum WorkMode {
+  REMOTE
+  HYBRID
+  ONSITE
+  UNKNOWN
+}
+
+enum ExperienceLevel {
+  INTERN
+  FRESHER
+  JUNIOR
+  MID
+  SENIOR
+  UNKNOWN
+}
+
+enum LinkStatus {
+  OPEN
+  EXPIRED
+  UNKNOWN
+}
+
+enum QueueStatus {
+  QUEUED
+  APPLIED
+  SKIPPED
+  SNOOZED
+}
+
+enum CronJobType {
+  NIGHTLY_CRAWL
+  MORNING_DIGEST
+}
+
+enum CronStatus {
+  RUNNING
+  SUCCESS
+  FAILED
+}
+
+model User {
+  id                     String            @id @default(cuid())
+  email                  String            @unique
+  passwordHash           String
+  name                   String
+  // Encrypted BYOK Gemini API key (AES-256-GCM: base64(iv):base64(tag):base64(ciphertext))
+  geminiApiKeyEnc        String?
+  geminiKeyLast4         String?
+  // Telegram account linking via 6-digit one-time code
+  telegramChatId         String?           @unique
+  telegramUsername       String?
+  telegramLinkCode       String? @unique
+  telegramLinkExpiresAt  DateTime?
+  // Scoped token hash for Companion MV3 Chrome Extension
+  extensionTokenHash     String? @unique
+  // Morning Action Queue preferences
+  lastDigestDay          String?
+  digestTimeIst          String            @default("09:00")
+  digestEnabled          Boolean           @default(true)
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+
+  sessions               Session[]
+  profile                CandidateProfile?
+  ownedLeads             JobLead[]         @relation("UserOwnedLeads")
+  queueItems             QueueItem[]
+}
+
+model Session {
+  tokenHash String @id
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model CandidateProfile {
+  id                String          @id @default(cuid())
+  userId            String          @unique
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName          String          @default("")
+  email             String          @default("")
+  phone             String          @default("")
+  location          String          @default("")
+  linkedinUrl       String          @default("")
+  githubUrl         String          @default("")
+  portfolioUrl      String          @default("")
+  experienceLevel   ExperienceLevel @default(UNKNOWN)
+  yearsOfExperience Int?
+  targetRoles       String[]        @default([])
+  skills            String[]        @default([])
+  workModes         WorkMode[]      @default([])
+  rawResumeText     String          @default("")
+  resumeFileName    String?
+  parsedJson        Json?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+}
+
+model JobLead {
+  id              String          @id @default(cuid())
+  // Null ownerId = shared curated ATS/API job; non-null = user-captured social lead
+  ownerId         String?
+  owner           User?           @relation("UserOwnedLeads", fields: [ownerId], references: [id], onDelete: Cascade)
+  // Scope key ("global" or userId) + normalized company|role|url hash for deduplication
+  scopeKey        String          @default("global")
+  dedupeKey       String
+  sourceType      SourceType
+  sourceUrl       String?
+  applyUrl        String
+  company         String
+  role            String
+  location        String          @default("Remote / India")
+  workMode        WorkMode        @default(UNKNOWN)
+  experienceLevel ExperienceLevel @default(UNKNOWN)
+  eligibility     String?
+  deadline        DateTime?
+  recruiterEmail  String?
+  skills          String[]        @default([])
+  rawSourceText   String?
+  boardKey         String?
+  attribution     String?
+  linkStatus      LinkStatus      @default(OPEN)
+  lastVerifiedAt  DateTime?
+  scrapedAt       DateTime        @default(now())
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  queueItems      QueueItem[]
+
+  @@unique([scopeKey, dedupeKey])
+  @@index([sourceType, linkStatus])
+  @@index([ownerId])
+}
+
+model QueueItem {
+  id               String      @id @default(cuid())
+  userId           String
+  user             User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobLeadId        String
+  jobLead          JobLead     @relation(fields: [jobLeadId], references: [id], onDelete: Cascade)
+  matchScore       Int         @default(0)
+  matchReason      String?
+  status           QueueStatus @default(QUEUED)
+  snoozedUntil     DateTime?
+  coldEmailSubject String?
+  coldEmailBody    String?
+  referralDmBody   String?
+  appliedAt        DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@unique([userId, jobLeadId])
+  @@index([userId, status, matchScore])
+}
+
+model CronRun {
+  id             String      @id @default(cuid())
+  runningKey     String? @unique
+  jobType        CronJobType
+  status         CronStatus
+  itemsProcessed Int         @default(0)
+  itemsCreated   Int         @default(0)
+  errorSummary   String?
+  startedAt      DateTime    @default(now())
+  finishedAt     DateTime?
+
+  @@index([jobType, startedAt])
+}
+
+model TelegramUpdate {
+  id Int @id
+  claimedAt DateTime @default(now())
+  completed Boolean @default(false)
+  replyText String?
+}

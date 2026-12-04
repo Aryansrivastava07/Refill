@@ -1,0 +1,17 @@
+{
+  "name": "referFill",
+  "short_name": "referFill",
+  "description": "Turn saved hiring Reels and ATS boards into a 60-second morning application queue.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8f9f6",
+  "theme_color": "#254d39",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

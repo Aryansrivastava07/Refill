@@ -1,0 +1,40 @@
+name: referFill Scheduler
+on:
+  schedule:
+    - cron: '30 17 * * *' # 23:00 IST
+    - cron: '30 3 * * *'  # 09:00 IST
+    - cron: '0,15,45 * * * *'
+    - cron: '30 0-2,4-16,18-23 * * *'
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Job to run
+        required: true
+        type: choice
+        options: [nightly-crawl, morning-digest]
+permissions: {}
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    concurrency:
+      group: referfill-${{ inputs.job || (github.event.schedule == '30 17 * * *' && 'nightly-crawl' || 'morning-digest') }}
+      cancel-in-progress: false
+    env:
+      API_BASE_URL: ${{ secrets.API_BASE_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      JOB: ${{ inputs.job || (github.event.schedule == '30 17 * * *' && 'nightly-crawl' || 'morning-digest') }}
+    steps:
+      - name: Wait for API and database
+        shell: bash
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if curl -fsS --max-time 45 "$API_BASE_URL/api/health" | jq -e '.database == "connected"' > /dev/null; then exit 0; fi
+            sleep 10
+          done
+          exit 1
+      - name: Run scheduled job
+        shell: bash
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 10000 \
+            -X POST -H "X-Cron-Secret: $CRON_SECRET" "$API_BASE_URL/api/cron/$JOB"
