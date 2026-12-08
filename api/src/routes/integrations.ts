@@ -4,48 +4,104 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma } from '../lib/prisma.js';
+import { botCall, getBotUsername, isTelegramPollingEnabled } from '../lib/telegram.js';
 import { HttpError, handle } from '../middleware/errorHandler.js';
+
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
-export const codeHash = (code: string) => createHmac('sha256', Buffer.from(env.ENCRYPTION_KEY,'hex')).update('telegram:' + code).digest('hex');
+export const codeHash = (code: string) => createHmac('sha256', Buffer.from(env.ENCRYPTION_KEY, 'hex')).update('telegram:' + code).digest('hex');
+
 export const integrations = Router();
+
+function telegramMode() {
+  if (!env.TELEGRAM_BOT_TOKEN.trim()) return 'unconfigured' as const;
+  if (isTelegramPollingEnabled()) return 'polling' as const;
+  if (env.TELEGRAM_WEBHOOK_SECRET.trim()) return 'webhook' as const;
+  return 'unconfigured' as const;
+}
+
 integrations.get('/', handle(async (_req, res) => {
-  const u = await prisma.user.findUniqueOrThrow({ where: { id: res.locals.user.id }, select: { digestEnabled: true, digestTimeIst: true, telegramChatId: true, extensionTokenHash: true } });
-  res.json({ digestEnabled: u.digestEnabled, digestTimeIst: u.digestTimeIst, telegramLinked: !!u.telegramChatId, extensionPaired: !!u.extensionTokenHash, botUsername: env.TELEGRAM_BOT_USERNAME });
+  const u = await prisma.user.findUniqueOrThrow({
+    where: { id: res.locals.user.id },
+    select: { digestEnabled: true, digestTimeIst: true, telegramChatId: true, extensionTokenHash: true },
+  });
+  res.json({
+    digestEnabled: u.digestEnabled,
+    digestTimeIst: u.digestTimeIst,
+    telegramLinked: !!u.telegramChatId,
+    extensionPaired: !!u.extensionTokenHash,
+    botUsername: getBotUsername(),
+    telegramConfigured: telegramMode() !== 'unconfigured',
+    telegramMode: telegramMode(),
+  });
 }));
+
 integrations.put('/digest', express.json({ limit: '2kb' }), handle(async (req, res) => {
   const data = z.object({ digestEnabled: z.boolean(), digestTimeIst: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }).strict().parse(req.body);
-  await prisma.user.update({ where: { id: res.locals.user.id }, data }); res.sendStatus(204);
+  await prisma.user.update({ where: { id: res.locals.user.id }, data });
+  res.sendStatus(204);
 }));
+
 integrations.post('/telegram', handle(async (_req, res) => {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) throw new HttpError(503, 'Telegram is not available on this workspace yet.');
+  if (telegramMode() === 'unconfigured') {
+    throw new HttpError(503, 'Add TELEGRAM_BOT_TOKEN in .env and restart the API first.');
+  }
   const expiresAt = new Date(Date.now() + 600000);
   for (let attempt = 0; attempt < 6; attempt++) {
-    const code = randomInt(1000000).toString().padStart(6,'0');
+    const code = randomInt(1000000).toString().padStart(6, '0');
     try {
       await prisma.user.update({ where: { id: res.locals.user.id }, data: { telegramLinkCode: codeHash(code), telegramLinkExpiresAt: expiresAt } });
-      res.json({ code, expiresAt }); return;
+      res.json({ code, expiresAt });
+      return;
     } catch (e) { if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')) throw e; }
   }
   throw new HttpError(503, 'Try generating a code again.');
 }));
+
+integrations.post('/telegram/claim', handle(async (_req, res) => {
+  if (!env.TELEGRAM_BOT_TOKEN.trim()) {
+    throw new HttpError(409, 'Add TELEGRAM_BOT_TOKEN in .env first.');
+  }
+  const webhookOrigin = env.TELEGRAM_WEBHOOK_URL.trim().replace(/\/+$/, '');
+  const webhookSecret = env.TELEGRAM_WEBHOOK_SECRET.trim();
+  if (webhookOrigin && webhookSecret) {
+    await botCall('setWebhook', {
+      url: webhookOrigin + '/api/telegram/webhook',
+      secret_token: webhookSecret,
+      allowed_updates: ['message'],
+    });
+  } else {
+    await botCall('deleteWebhook', { drop_pending_updates: false });
+  }
+  res.json({ mode: telegramMode(), botUsername: getBotUsername() });
+}));
+
 integrations.delete('/telegram', handle(async (_req, res) => {
   await prisma.user.update({ where: { id: res.locals.user.id }, data: { telegramChatId: null, telegramUsername: null, telegramLinkCode: null, telegramLinkExpiresAt: null } });
   res.sendStatus(204);
 }));
+
 integrations.post('/extension', handle(async (_req, res) => {
   const token = randomBytes(32).toString('hex');
   await prisma.user.update({ where: { id: res.locals.user.id }, data: { extensionTokenHash: tokenHash(token) } });
   res.json({ token });
 }));
+
 integrations.delete('/extension', handle(async (_req, res) => {
-  await prisma.user.update({ where: { id: res.locals.user.id }, data: { extensionTokenHash: null } }); res.sendStatus(204);
+  await prisma.user.update({ where: { id: res.locals.user.id }, data: { extensionTokenHash: null } });
+  res.sendStatus(204);
 }));
+
 export const extensionProfile = handle(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const token = /^Bearer ([a-f0-9]{64})$/.exec(req.header('authorization') || '')?.[1];
-  const user = token && await prisma.user.findUnique({ where: { extensionTokenHash: tokenHash(token) }, select: { profile: { select: {
-    fullName: true, email: true, phone: true, location: true, linkedinUrl: true, githubUrl: true, portfolioUrl: true,
-  } } } });
+  const user = token && await prisma.user.findUnique({
+    where: { extensionTokenHash: tokenHash(token) },
+    select: {
+      profile: {
+        select: { fullName: true, email: true, phone: true, location: true, linkedinUrl: true, githubUrl: true, portfolioUrl: true },
+      },
+    },
+  });
   if (!user) throw new HttpError(401, 'Pair the extension again in Integrations.');
   if (!user.profile) throw new HttpError(404, 'Parse your resume in Refill first.');
   res.json(user.profile);

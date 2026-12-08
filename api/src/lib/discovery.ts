@@ -20,6 +20,7 @@ export async function refreshBoard(board: Board) {
   const unique = new Map(rows.map(j => [leadKey(j.company, j.role, j.applyUrl), j]));
   const data = [...unique].map(([dedupeKey, j]) => ({
     dedupeKey, scopeKey: 'global', boardKey: board.key, sourceType: board.source, company: j.company, role: j.role,
+    compensation: j.compensation || null,
     applyUrl: j.applyUrl, sourceUrl: j.sourceUrl, location: j.location, skills: j.skills, deadline: j.deadline,
     workMode: j.remote || /\bremote\b/i.test(j.location) ? 'REMOTE' as const : /hybrid/i.test(j.location) ? 'HYBRID' as const : 'UNKNOWN' as const,
     rawSourceText: j.description.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 8000),

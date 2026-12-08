@@ -26,7 +26,7 @@ const csvList = (defaultValue: string) =>
 const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  DATABASE_URL: z.string().min(1).default('postgresql://postgres:postgres@localhost:5432/refill?schema=public'),
+  DATABASE_URL: z.string().optional(),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   JWT_SECRET: z.string().min(16).default('dev-jwt-secret-change-in-production-0000'),
   ENCRYPTION_KEY: z
@@ -35,7 +35,7 @@ const envSchema = z.object({
     .default('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'),
   CRON_SECRET: z.string().min(8).default('dev-cron-secret-change-me'),
   SESSION_CROSS_SITE: boolFlag(false),
-  GEMINI_MODEL: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('gemini-3.5-flash'),
+  GEMINI_MODEL: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('gemini-3.5-flash-lite'),
   GEMINI_API_KEY: z.string().optional().default(''),
 
   // Backend-only source feature flags (never exposed as internal debug notes in UI)
@@ -51,6 +51,9 @@ const envSchema = z.object({
   TELEGRAM_BOT_USERNAME: z.string().regex(/^[a-zA-Z0-9_]*$/).default(''),
   TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional().default(''),
+  TELEGRAM_WEBHOOK_URL: z.string().optional().default(''),
+  TELEGRAM_POLLING: boolFlag(false),
+  INSTAGRAM_SESSION_ID: z.string().optional().default(''),
 });
 
 export const env = envSchema.parse(process.env);

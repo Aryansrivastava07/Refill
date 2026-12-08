@@ -4,6 +4,7 @@ import { webUrl } from '../lib/gemini.js';
 export const listing = z.object({
   company: z.string().trim().min(1), role: z.string().trim().min(1), applyUrl: webUrl, sourceUrl: webUrl,
   location: z.string(), description: z.string().default(''), skills: z.array(z.string()).default([]),
+  compensation: z.string().nullish(),
   deadline: z.date().nullable().default(null), remote: z.boolean().default(false),
 });
 export type Listing = z.infer<typeof listing>;

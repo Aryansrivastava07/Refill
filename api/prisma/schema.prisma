@@ -4,7 +4,8 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
 enum SourceType {
@@ -139,6 +140,9 @@ model JobLead {
   deadline        DateTime?
   recruiterEmail  String?
   skills          String[]        @default([])
+  summary         String?
+  compensation    String?
+  experienceText  String?
   rawSourceText   String?
   boardKey         String?
   attribution     String?

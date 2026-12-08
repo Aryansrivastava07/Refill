@@ -1,50 +1,619 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { BookmarkPlus, Check, Clipboard, Clock3, ExternalLink, Globe, Inbox, Loader2, Mail, MapPin, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react'
+import { CvBuilder } from './CvBuilder'
+import { Dialog } from './Dialog'
+import { JobFacts, MatchDetails, matchedSkillSet, normalizeSkillKey, type Facts } from './JobFacts'
+import { WorkspaceNav } from './WorkspaceNav'
 import { request } from './lib/api'
-type Listing = { id: string, role: string, company: string, location: string, sourceType: string, sourceUrl: string | null, applyUrl: string, attribution: string | null }
-export type Lead = { status: string, matchScore: number, matchReason: string | null, coldEmailSubject: string | null, coldEmailBody: string | null, referralDmBody: string | null, jobLead: Listing & { eligibility: string | null, deadline: string | null, recruiterEmail: string | null, skills: string[], workMode: string, experienceLevel: string, linkStatus: string } }
-function Links({job, expired = false}: {job: Listing, expired?: boolean}) {
-  return <div className="actions">{job.sourceUrl && <a className="textlink" href={job.sourceUrl} target="_blank" rel="noreferrer">{job.attribution ? 'Source · ' + job.attribution : 'View source'}</a>}{job.applyUrl && !expired && <a className="button" href={job.applyUrl} target="_blank" rel="noreferrer">Apply on portal</a>}</div>
+import { showToast } from './Toast'
+
+type Listing = Facts & {
+  id: string
+  role: string
+  company: string
+  location: string
+  sourceType: string
+  sourceUrl: string | null
+  applyUrl: string
+  attribution: string | null
+  workMode?: string
+  experienceLevel?: string
 }
-export function PublicJobs() {
+
+type SearchListing = Listing & {
+  relevanceScore: number
+  matchHighlights: string[]
+  origin: 'open_jobs' | 'web_crawl'
+}
+
+type SearchResponse = {
+  query: string
+  intent: {
+    keywords: string[]
+    skills: string[]
+    locations: string[]
+    workModes: string[]
+    experienceLevels: string[]
+  }
+  source: 'open_jobs' | 'web_crawl' | 'none'
+  openCheckedCount: number
+  crawledSources: string[]
+  results: SearchListing[]
+}
+
+export type Lead = {
+  status: string
+  matchScore: number
+  matchReason: string | null
+  coldEmailSubject: string | null
+  coldEmailBody: string | null
+  referralDmBody: string | null
+  jobLead: Listing & {
+    ownerId?: string | null
+    eligibility: string | null
+    deadline: string | null
+    recruiterEmail: string | null
+    skills: string[]
+    workMode: string
+    experienceLevel: string
+    linkStatus: string
+  }
+}
+
+function readable(value: string) {
+  return value
+    .replaceAll('_', ' ')
+    .toLowerCase()
+    .replace(/^\w/, ch => ch.toUpperCase())
+}
+
+function needsReindex(j: Lead['jobLead']) {
+  if (!j.ownerId) return false
+  return (
+    ['Instagram Reel', 'Forwarded Clip', 'Saved Lead'].includes(j.company) ||
+    ['Saved Hiring Reel', 'Forwarded Hiring Clip', 'Saved Hiring Post'].includes(j.role) ||
+    /Re-extract AI|Saved from Telegram/i.test(j.summary || '')
+  )
+}
+
+function CompanyMonogram({ company }: { company: string }) {
+  return <span aria-hidden="true" className="company">{(company || '?').slice(0, 1).toUpperCase()}</span>
+}
+
+function Links({ job, expired = false }: { job: Listing, expired?: boolean }) {
+  if (!job.sourceUrl && (!job.applyUrl || expired)) return null
+  return <div className="actions">
+    {job.applyUrl && !expired && <a className="button primary" href={job.applyUrl} target="_blank" rel="noreferrer"><ExternalLink/>Apply on portal</a>}
+    {job.sourceUrl && <a className="button" href={job.sourceUrl} target="_blank" rel="noreferrer">{job.attribution ? 'Source · ' + job.attribution : 'View source'}</a>}
+  </div>
+}
+
+const exampleQueries = [
+  'Remote React & TypeScript roles in India',
+  'Junior Python backend engineer',
+  'Remote product designer worldwide',
+]
+
+export function PublicJobs({ personal }: { personal: boolean }) {
   const [rows, setRows] = useState<Listing[]>([])
   const [more, setMore] = useState(true)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [detail, setDetail] = useState<(Listing | SearchListing) | null>(null)
+  const [query, setQuery] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [searchError, setSearchError] = useState('')
+  const [searchResult, setSearchResult] = useState<SearchResponse | null>(null)
+  const [savingId, setSavingId] = useState('')
+  const [savedIds, setSavedIds] = useState<Record<string, number>>({})
+
   async function load(after?: string) {
     setLoading(true); setError('')
     try {
       const page = await request<Listing[]>('discovery' + (after ? '?after=' + encodeURIComponent(after) : ''))
-      setRows(old => after ? [...old,...page] : page); setMore(page.length === 100)
+      setRows(old => after ? [...old, ...page] : page); setMore(page.length === 100)
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load roles.') } finally { setLoading(false) }
   }
   useEffect(() => { void load() }, [])
-  return <main className="workspace"><div className="workspace-title"><h1>Open roles</h1></div><div className="personal-leads">{rows.map(j => <article key={j.id} className="panel"><small>{j.sourceType}</small><h2>{j.role}</h2><p>{j.company} · {j.location}</p><Links job={j}/></article>)}</div>{error && <p role="alert">{error}</p>}{loading ? <p>Loading roles…</p> : more || error ? <button onClick={() => load(rows.at(-1)?.id)}>{error ? 'Retry' : 'More roles'}</button> : !rows.length && <p>No open roles yet. <a href="#queue" className="textlink">Explore the sample queue</a></p>}</main>
-}
-export function LiveLeads({leads, queue, update}: {leads: Lead[], queue: boolean, update: (id: string,status: string) => void}) {
-  const [notice,setNotice] = useState('')
-  const [busy,setBusy] = useState('')
-  const [selected,setSelected] = useState('')
-  const [filters,setFilters] = useState<Record<string,string>>({})
-  const fields = (l: Lead): Record<string,string> => ({Status:l.status, Source:l.jobLead.sourceType, 'Work mode':l.jobLead.workMode, Experience:l.jobLead.experienceLevel})
-  const expired = (l: Lead) => l.jobLead.linkStatus === 'EXPIRED' || Boolean(l.jobLead.deadline && Date.parse(l.jobLead.deadline) < Date.now())
-  const rows = leads.filter(l => queue ? l.status === 'QUEUED' && !expired(l) : Object.entries(filters).every(([k,v]) => !v || fields(l)[k] === v))
-  const current = rows.find(l => l.jobLead.id === selected) ?? rows[0]
-  const cards = queue && current ? [current] : rows
-  async function change(id: string,status: string) {
-    setBusy(id); setNotice('')
-    try { await request('workspace/leads/' + id,'PATCH',{status}); update(id,status); setNotice('Lead status updated.') }
-    catch (e) { setNotice(e instanceof Error ? e.message : 'Update failed.') } finally { setBusy('') }
+
+  async function runSearch(text: string, forceWeb = false) {
+    const trimmed = text.trim()
+    if (trimmed.length < 2) {
+      setSearchError('Enter at least 2 characters to search.')
+      return
+    }
+    setQuery(trimmed)
+    setSearching(true); setSearchError('')
+    try {
+      const data = await request<SearchResponse>('discovery/search', 'POST', { query: trimmed, forceWeb })
+      setSearchResult(data)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Search failed. Try again.'
+      setSearchError(msg)
+      showToast(msg, 'error')
+    } finally {
+      setSearching(false)
+    }
   }
-  async function copy(text: string) { try { await navigator.clipboard.writeText(text); setNotice('Draft copied.') } catch { setNotice('Select the draft and copy it manually.') } }
-  return <>{!queue && leads.length > 0 && <div className="filters">{Object.keys(fields(leads[0])).map(k => <label key={k}>{k}<select value={filters[k] || ''} onChange={e => setFilters({...filters,[k]:e.target.value})}><option value="">All</option>{[...new Set(leads.map(l => fields(l)[k]))].map(v => <option key={v}>{v}</option>)}</select></label>)}</div>}
-    {notice && <p role="status">{notice}</p>}{!rows.length && <p className="key-hint">{Object.values(filters).some(Boolean) && !queue ? <button onClick={() => setFilters({})}>Clear filters</button> : 'No leads here yet. Add a Reel or job URL to get started.'}</p>}
-    <div className={queue && current ? 'queue-grid' : ''}>{queue && current && <aside className="list panel" aria-label="Ranked opportunities"><div className="list-heading">Up next <span>{rows.length}</span></div>
-      {rows.map(l => <button key={l.jobLead.id} className={'job-row' + (current === l ? ' active' : '')} aria-pressed={current === l} onClick={() => setSelected(l.jobLead.id)}><span><strong>{l.jobLead.role}</strong><small>{l.jobLead.company}</small></span><b>{l.matchScore}%</b></button>)}</aside>}
-    <div className="personal-leads">{cards.map(l => { const j = l.jobLead; const gmail = new URLSearchParams({view:'cm',to:j.recruiterEmail || '',su:l.coldEmailSubject || '',body:l.coldEmailBody || ''}); return <article key={j.id} className="panel">
-      <div className="spread"><small>{j.sourceType.replaceAll('_',' ')}</small><span className="badge">{expired(l) ? 'Expired' : j.linkStatus === 'OPEN' ? 'Verified open' : 'Unverified'}</span></div>
-      <h2>{j.role}</h2><p>{j.company} · {j.location || 'Location unspecified'}</p><p>{l.matchScore}% match · {l.matchReason || 'Awaiting ranking'}</p>
-      <dl>{Object.entries({Status:l.status,Eligibility:j.eligibility,Deadline:j.deadline?.slice(0,10),Recruiter:j.recruiterEmail,Skills:j.skills.join(', '),'Work mode':j.workMode,Experience:j.experienceLevel}).map(([k,v]) => v && v !== 'UNKNOWN' && <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      <Links job={j} expired={expired(l)}/>{l.coldEmailBody && <><details><summary>Review outreach</summary><strong>{l.coldEmailSubject}</strong><p className="draft">{l.coldEmailBody}</p>{l.referralDmBody && <><h3>Referral message</h3><p className="draft">{l.referralDmBody}</p></>}</details>
-      <div className="actions"><a className="button" target="_blank" rel="noreferrer" href={'https://mail.google.com/mail/?'+gmail}>Open in Gmail</a><button onClick={() => copy(l.coldEmailBody!)}>Copy email</button>{l.referralDmBody && <button onClick={() => copy(l.referralDmBody!)}>Copy referral DM</button>}</div></>}
-      <div className="decision">{Object.entries(l.status === 'QUEUED' ? {APPLIED:'Mark applied',SKIPPED:'Skip',SNOOZED:'Snooze 24h'} : {QUEUED:'Return to queue'}).map(([status,label]) => <button key={status} disabled={!!busy} onClick={() => change(j.id,status)}>{label}</button>)}</div></article> })}</div></div></>
+
+  function submitSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void runSearch(query)
+  }
+
+  function clearSearch() {
+    setQuery('')
+    setSearchResult(null)
+    setSearchError('')
+  }
+
+  async function saveToQueue(item: Listing | SearchListing) {
+    setSavingId(item.id)
+    const isWebCrawl = 'origin' in item && item.origin === 'web_crawl'
+    try {
+      const payload = isWebCrawl
+        ? {
+            listing: {
+              company: item.company,
+              role: item.role,
+              location: item.location || 'Unspecified',
+              sourceType: (['GREENHOUSE', 'LEVER', 'ASHBY', 'HIMALAYAS', 'REMOTIVE', 'MANUAL'].includes(item.sourceType)
+                ? item.sourceType
+                : 'MANUAL') as 'GREENHOUSE' | 'LEVER' | 'ASHBY' | 'HIMALAYAS' | 'REMOTIVE' | 'MANUAL',
+              workMode: (item.workMode as 'REMOTE' | 'HYBRID' | 'ONSITE' | 'UNKNOWN') || 'UNKNOWN',
+              experienceLevel: (item.experienceLevel as 'INTERN' | 'FRESHER' | 'JUNIOR' | 'MID' | 'SENIOR' | 'UNKNOWN') || 'UNKNOWN',
+              skills: item.skills || [],
+              summary: item.summary ?? null,
+              compensation: item.compensation ?? null,
+              experienceText: item.experienceText ?? null,
+              applyUrl: item.applyUrl,
+              sourceUrl: item.sourceUrl ?? null,
+              attribution: item.attribution ?? 'Web search',
+            },
+          }
+        : { jobLeadId: item.id }
+      const saved = await request<{ id: string; matchScore: number }>('workspace/leads/save', 'POST', payload)
+      setSavedIds(prev => ({ ...prev, [item.id]: saved.matchScore }))
+      showToast(`Saved "${item.role}" at ${item.company} (${saved.matchScore}% match).`, 'success')
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Unable to save this role.', 'error')
+    } finally {
+      setSavingId('')
+    }
+  }
+
+  const displayed: Array<Listing | SearchListing> = searchResult ? searchResult.results : rows
+
+  return <main className="workspace">
+    <WorkspaceNav tab="discover" personal={personal}/>
+    <div className="workspace-title">
+      <div><div className="eyebrow">Curated boards &amp; web crawl</div><h1>Open roles</h1><p>Describe the role you want in plain language—Refill checks open jobs first, then crawls the web.</p></div>
+    </div>
+
+    <section className="panel nl-search-panel" aria-label="Natural language job search">
+      <form className="nl-search-form" onSubmit={submitSearch}>
+        <label className="nl-search-input-wrap">
+          <Search aria-hidden="true"/>
+          <input
+            type="search"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="e.g. Remote React & TypeScript frontend engineer in India…"
+            maxLength={300}
+            aria-label="Natural language job search"
+          />
+        </label>
+        <div className="nl-search-buttons">
+          <button type="submit" className="primary" disabled={searching}>{searching ? <Loader2 className="spin"/> : <Sparkles/>}{searching ? 'Searching…' : 'Search jobs'}</button>
+          {searchResult && <button type="button" disabled={searching} onClick={clearSearch}>Clear</button>}
+        </div>
+      </form>
+      <div className="nl-examples">
+        <span className="muted">Try:</span>
+        {exampleQueries.map(sample => <button key={sample} type="button" className="nl-chip" disabled={searching} onClick={() => void runSearch(sample)}>{sample}</button>)}
+      </div>
+      {searching && <div className="loader-banner" role="status"><Loader2 size={16} className="spin"/><span>Searching open roles &amp; crawling job boards…</span></div>}
+      {searchError && <p role="alert" className="nl-status">{searchError}</p>}
+      {searchResult && <div className="nl-status-box">
+        <div className="spread">
+          <div className="nl-status-text">
+            {searchResult.source === 'open_jobs' && <>
+              <strong>Matched {searchResult.results.length} open {searchResult.results.length === 1 ? 'role' : 'roles'}</strong>
+              <span>Checked {searchResult.openCheckedCount} saved open listings</span>
+            </>}
+            {searchResult.source === 'web_crawl' && <>
+              <strong><Globe/> Found {searchResult.results.length} {searchResult.results.length === 1 ? 'role' : 'roles'} via web crawl</strong>
+              <span>No match in {searchResult.openCheckedCount} saved open jobs · Crawled: {searchResult.crawledSources.join(', ')}</span>
+            </>}
+            {searchResult.source === 'none' && <>
+              <strong>No matching roles found</strong>
+              <span>Checked {searchResult.openCheckedCount} open jobs and crawled {searchResult.crawledSources.join(', ') || 'live job sources'}</span>
+            </>}
+          </div>
+          {searchResult.source === 'open_jobs' && <button type="button" className="btn-compact" disabled={searching} onClick={() => void runSearch(searchResult.query, true)}>{searching ? <Loader2 className="spin"/> : <Globe/>}Crawl web too</button>}
+        </div>
+        {(searchResult.intent.skills.length > 0 || searchResult.intent.workModes.length > 0 || searchResult.intent.experienceLevels.length > 0 || searchResult.intent.locations.length > 0 || searchResult.intent.keywords.length > 0) && <div className="chips compact-chips">
+          {searchResult.intent.skills.map(s => <span key={'sk-' + s}>Skill: {s}</span>)}
+          {searchResult.intent.workModes.map(m => <span key={'wm-' + m}>{readable(m)}</span>)}
+          {searchResult.intent.experienceLevels.map(l => <span key={'lv-' + l}>{readable(l)}</span>)}
+          {searchResult.intent.locations.map(loc => <span key={'lc-' + loc}>Location: {loc}</span>)}
+          {searchResult.intent.keywords.map(k => <span key={'kw-' + k}>{k}</span>)}
+        </div>}
+      </div>}
+    </section>
+
+    {searchResult && searchResult.results.length === 0 && !searching && <div className="panel empty">
+      <Search/>
+      <h2>No jobs matched “{searchResult.query}”</h2>
+      <p>Try broadening the location, removing strict constraints, or switching keywords.</p>
+      <button type="button" onClick={clearSearch}>Show all open roles</button>
+    </div>}
+
+    <div className="personal-leads">
+      {displayed.map(j => {
+        const searchItem = 'relevanceScore' in j ? j : null
+        const savedScore = savedIds[j.id]
+        const metaParts = [
+          j.attribution || readable(j.sourceType),
+          j.workMode && j.workMode !== 'UNKNOWN' ? readable(j.workMode) : '',
+          j.experienceText || '',
+          j.compensation || '',
+        ].filter(Boolean)
+        return <article key={j.id} className="panel listing-card">
+          <div className="lead-card-head">
+            <CompanyMonogram company={j.company}/>
+            <div className="lead-card-title">
+              <h3>{j.role}</h3>
+              <p className="lead-company">{j.company}{j.location ? ' · ' + j.location : ''}</p>
+            </div>
+            {searchItem && <span className="badge badge-score">{searchItem.relevanceScore}%</span>}
+          </div>
+          <p className="lead-meta-line">{metaParts.join(' · ')}</p>
+          {!!j.skills?.length && <ul className="skill-list compact-skills">
+            {j.skills.slice(0, 3).map((s, n) => <li key={n}>{s}</li>)}
+            {j.skills.length > 3 && <li className="skill-more">+{j.skills.length - 3}</li>}
+          </ul>}
+          {searchItem && searchItem.matchHighlights.length > 0 && <p className="nl-highlights">{searchItem.matchHighlights.join(' · ')}</p>}
+          <p className="lead-summary">{j.summary || 'Open details or apply directly on the company portal.'}</p>
+          <div className="lead-card-actions">
+            <div className="lead-card-group">
+              <button type="button" className="btn-compact" onClick={() => setDetail(j)}>Details</button>
+              {personal && (savedScore !== undefined
+                ? <span className="badge">Saved · {savedScore}%</span>
+                : <button type="button" className="btn-compact" disabled={savingId === j.id} onClick={() => void saveToQueue(j)}>{savingId === j.id ? <Loader2 className="spin"/> : <BookmarkPlus/>}{savingId === j.id ? 'Saving…' : 'Save'}</button>)}
+            </div>
+            {j.applyUrl && <a className="button primary btn-compact" href={j.applyUrl} target="_blank" rel="noreferrer"><ExternalLink/>Apply</a>}
+          </div>
+        </article>
+      })}
+    </div>
+
+    {!searchResult && <>
+      {error && <p role="alert">{error}</p>}
+      <div className="load-more">
+        {loading ? <div className="loader-inline" role="status"><Loader2 size={18} className="spin"/><span>Loading open roles…</span></div> : more || error ? <button type="button" onClick={() => load(rows.at(-1)?.id)}>{error ? 'Retry' : 'Load more roles'}</button> : !rows.length && <p>No open roles yet. <a href="#queue" className="textlink">Explore the sample queue</a></p>}
+      </div>
+    </>}
+
+    {detail && <Dialog title={detail.role + ' · ' + detail.company} close={() => setDetail(null)}>
+      <div className="lead-detail-modal">
+        <div className="spread">
+          <span className="eyebrow">{readable(detail.sourceType)}</span>
+          <span className="badge">{'origin' in detail && detail.origin === 'web_crawl' ? 'Web crawl' : 'Verified open'}</span>
+        </div>
+        <div className="role-head"><CompanyMonogram company={detail.company}/><div><h2>{detail.role}</h2><span>{detail.company}{detail.location ? ' · ' + detail.location : ''}</span></div></div>
+        <JobFacts {...detail}/>
+        <div className="modal-footer-split">
+          <div><Links job={detail}/></div>
+          {personal && (savedIds[detail.id] !== undefined
+            ? <span className="badge">Saved ({savedIds[detail.id]}% match)</span>
+            : <button type="button" className="primary" disabled={savingId === detail.id} onClick={() => void saveToQueue(detail)}>{savingId === detail.id ? <Loader2 className="spin"/> : <BookmarkPlus/>}{savingId === detail.id ? 'Saving…' : 'Save to queue'}</button>)}
+        </div>
+      </div>
+    </Dialog>}
+  </main>
+}
+
+function OutreachBox({ lead, copy }: { lead: Lead, copy: (text: string) => Promise<void> }) {
+  const [kind, setKind] = useState<'email' | 'referral'>('email')
+  const j = lead.jobLead
+  const gmail = new URLSearchParams({
+    view: 'cm',
+    to: j.recruiterEmail || '',
+    su: lead.coldEmailSubject || '',
+    body: lead.coldEmailBody || '',
+  })
+  return <section className="outreach-box" aria-label="Outreach drafts">
+    <div className="spread"><h3>Outreach drafts</h3><span className="muted">{j.recruiterEmail ? 'To: ' + j.recruiterEmail : 'Ready to personalize'}</span></div>
+    <div className="segments">
+      <button type="button" aria-pressed={kind === 'email'} onClick={() => setKind('email')}>Cold email</button>
+      {lead.referralDmBody && <button type="button" aria-pressed={kind === 'referral'} onClick={() => setKind('referral')}>Referral DM</button>}
+    </div>
+    <div className="draft">
+      {kind === 'email' ? <><strong>{lead.coldEmailSubject}</strong><p>{lead.coldEmailBody}</p></> : <p>{lead.referralDmBody}</p>}
+    </div>
+    <div className="actions compact">
+      {kind === 'email' && <>
+        <a className="button" target="_blank" rel="noreferrer" href={'https://mail.google.com/mail/?' + gmail}><Mail/>Open in Gmail</a>
+        <button type="button" onClick={() => copy((lead.coldEmailSubject ? lead.coldEmailSubject + '\n\n' : '') + lead.coldEmailBody!)}><Clipboard/>Copy email</button>
+      </>}
+      {lead.referralDmBody && <button type="button" onClick={() => copy(lead.referralDmBody!)}><Clipboard/>Copy referral DM</button>}
+    </div>
+  </section>
+}
+
+function LeadDetailView({
+  lead,
+  isExpired,
+  hasKey,
+  candidateSkills,
+  busy,
+  onChangeStatus,
+  onReextract,
+  onRemove,
+  onCopy,
+}: {
+  lead: Lead
+  isExpired: boolean
+  hasKey?: boolean
+  candidateSkills?: string[]
+  busy: string
+  onChangeStatus: (id: string, status: string) => Promise<void>
+  onReextract?: (id: string) => Promise<void>
+  onRemove?: (id: string) => Promise<void>
+  onCopy: (text: string) => Promise<void>
+}) {
+  const j = lead.jobLead
+  return <>
+    <div className="spread">
+      <span className="eyebrow">{readable(j.sourceType)}</span>
+      <div className="lead-badges">
+        <span className="badge">{readable(lead.status)}</span>
+        <span className={'badge' + (isExpired ? ' badge-warn' : '')}>{isExpired ? 'Expired' : j.linkStatus === 'OPEN' ? 'Verified open' : 'Unverified'}</span>
+      </div>
+    </div>
+    <div className="role-head">
+      <CompanyMonogram company={j.company}/>
+      <div><h2>{j.role}</h2><span>{j.company}{j.location ? ' · ' + j.location : ''}</span></div>
+    </div>
+    <div className="chips">
+      {j.location && <span><MapPin/>{j.location}</span>}
+      {j.workMode !== 'UNKNOWN' && <span>{readable(j.workMode)}</span>}
+      {(j.experienceText || j.experienceLevel !== 'UNKNOWN') && <span>{j.experienceText || readable(j.experienceLevel)}</span>}
+      {j.compensation && <span>{j.compensation}</span>}
+      {j.deadline && <span>Deadline: {j.deadline.slice(0, 10)}</span>}
+    </div>
+    <Links job={j} expired={isExpired}/>
+    <JobFacts {...j} candidateSkills={candidateSkills} matchReason={lead.matchReason}/>
+    <MatchDetails score={lead.matchScore} reason={lead.matchReason}/>
+    {j.eligibility && j.eligibility !== j.location && <p className="meta"><strong>Eligibility:</strong> {j.eligibility}</p>}
+    {lead.coldEmailBody && <OutreachBox lead={lead} copy={onCopy}/>}
+    <div className="detail-footer">
+      <div className="actions">
+        {lead.status === 'QUEUED' ? <>
+          <button type="button" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'SKIPPED')}>Skip</button>
+          <button type="button" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'SNOOZED')}><Clock3/>Snooze 24h</button>
+        </> : <button type="button" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'QUEUED')}>Return to queue</button>}
+        {onReextract && j.ownerId && <button type="button" disabled={!!busy} onClick={() => onReextract(j.id)}>{busy === j.id ? <Loader2 className="spin"/> : <RefreshCw/>}{busy === j.id ? 'Extracting…' : 'Re-extract AI'}</button>}
+        {onRemove && <button type="button" className="btn-danger" disabled={!!busy} onClick={() => onRemove(j.id)}>{busy === j.id ? <Loader2 className="spin"/> : <Trash2/>}Remove</button>}
+      </div>
+      <div className="actions">
+        <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey}/>
+        {lead.status === 'QUEUED' && <button type="button" className="primary" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 className="spin"/> : <Check/>}Mark applied</button>}
+      </div>
+    </div>
+  </>
+}
+
+function CaptionPasteForm({
+  busy,
+  text,
+  setText,
+  onSubmit,
+  onDismiss,
+}: {
+  busy: boolean
+  text: string
+  setText: (v: string) => void
+  onSubmit: () => void
+  onDismiss?: () => void
+}) {
+  return <form className="modal-form" onSubmit={e => { e.preventDefault(); if (text.trim()) onSubmit() }}>
+    <label>Paste caption for this blocked post
+      <textarea rows={3} value={text} onChange={e => setText(e.target.value)} placeholder="Paste the reel caption or job details here and click Re-extract with caption…"/>
+    </label>
+    <div className="actions">
+      <button type="submit" className="primary btn-compact" disabled={busy || !text.trim()}>Re-extract with caption</button>
+      {onDismiss && <button type="button" className="btn-compact" onClick={onDismiss}>Dismiss</button>}
+    </div>
+  </form>
+}
+
+export function LiveLeads({
+  leads,
+  queue,
+  social = false,
+  hasKey,
+  candidateSkills,
+  update,
+  replace,
+  remove,
+}: {
+  leads: Lead[]
+  queue: boolean
+  social?: boolean
+  hasKey?: boolean
+  candidateSkills?: string[]
+  update: (id: string, status: string) => void
+  replace?: (lead: Lead) => void
+  remove?: (id: string) => void
+}) {
+  const [busy, setBusy] = useState('')
+  const [selected, setSelected] = useState('')
+  const [detailId, setDetailId] = useState('')
+  const [pasteId, setPasteId] = useState('')
+  const [pasteText, setPasteText] = useState('')
+  const [filters, setFilters] = useState<Record<string, string>>({})
+  const fields = (l: Lead): Record<string, string> => ({
+    Status: l.status,
+    Source: l.jobLead.sourceType,
+    'Work mode': l.jobLead.workMode,
+    Experience: l.jobLead.experienceLevel,
+  })
+  const expired = (l: Lead) => l.jobLead.linkStatus === 'EXPIRED' || Boolean(l.jobLead.deadline && Date.parse(l.jobLead.deadline) < Date.now())
+  const rows = leads.filter(l => queue
+    ? l.status === 'QUEUED' && !expired(l)
+    : Object.entries(filters).every(([k, v]) => !v || fields(l)[k] === v))
+  const current = rows.find(l => l.jobLead.id === selected) ?? rows[0]
+  const detailLead = detailId ? rows.find(l => l.jobLead.id === detailId) || leads.find(l => l.jobLead.id === detailId) || null : null
+  const hasFilters = Object.values(filters).some(Boolean)
+
+  async function change(id: string, status: string) {
+    setBusy(id)
+    try {
+      await request('workspace/leads/' + id, 'PATCH', { status })
+      update(id, status)
+      showToast('Lead status updated.', 'success')
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Update failed.', 'error')
+    } finally {
+      setBusy('')
+    }
+  }
+  async function reextract(id: string, text?: string) {
+    setBusy(id)
+    try {
+      const updated = await request<Lead>('workspace/leads/' + id + '/reextract', 'POST', text ? { text } : {})
+      replace?.(updated)
+      setPasteId(''); setPasteText('')
+      showToast('Lead re-extracted with AI.', 'success')
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Unable to re-extract lead.'
+      showToast(msg, 'error')
+      // Only reveal caption fallback if user is already viewing the lead detail panel; never auto-open a modal.
+      if (/paste its caption/i.test(msg) && (queue || detailId === id)) {
+        setPasteId(id)
+      }
+    } finally {
+      setBusy('')
+    }
+  }
+  async function deleteLead(id: string) {
+    setBusy(id)
+    try {
+      await request('workspace/leads/' + id, 'DELETE')
+      if (detailId === id) setDetailId('')
+      if (selected === id) setSelected('')
+      remove?.(id)
+      showToast('Lead removed.', 'info')
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Unable to remove lead.', 'error')
+    } finally {
+      setBusy('')
+    }
+  }
+  async function copy(text: string) {
+    try { await navigator.clipboard.writeText(text); showToast('Draft copied.', 'success') }
+    catch { showToast('Select the draft and copy it manually.', 'info') }
+  }
+
+  const emptyMessage = social
+    ? 'No social or Telegram leads yet. Forward a post to your linked Telegram bot or click Add lead above.'
+    : queue
+      ? 'No queued matches right now. Upload or refine your resume, or add a hiring post.'
+      : 'No matching leads found yet. Upload your resume in Profile & Resume or refresh matches.'
+
+  return <>
+    {!queue && leads.length > 0 && <div className="filters-bar">
+      <div className="filters">
+        {Object.keys(fields(leads[0])).map(k => <label key={k}>{k}
+          <select value={filters[k] || ''} onChange={e => setFilters({ ...filters, [k]: e.target.value })}>
+            <option value="">All</option>
+            {[...new Set(leads.map(l => fields(l)[k]))].map(v => <option key={v} value={v}>{readable(v)}</option>)}
+          </select>
+        </label>)}
+      </div>
+      {hasFilters && <button type="button" className="btn-compact" onClick={() => setFilters({})}>Reset</button>}
+    </div>}
+    {!rows.length && <div className="panel empty">
+      <Inbox/>
+      <h2>{hasFilters && !queue ? 'No matching leads for these filters' : social ? 'No social leads yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
+      <p>{hasFilters && !queue ? 'Reset filters to see all saved leads.' : emptyMessage}</p>
+      {hasFilters && !queue && <button type="button" onClick={() => setFilters({})}>Clear filters</button>}
+    </div>}
+    {queue && current && <div className="queue-grid">
+      <aside className="list panel" aria-label="Ranked opportunities">
+        <div className="list-heading">Up next <span>{rows.length}</span></div>
+        {rows.map(l => <button key={l.jobLead.id} type="button" className={'job-row' + (current === l ? ' active' : '')} aria-pressed={current === l} onClick={() => setSelected(l.jobLead.id)}>
+          <CompanyMonogram company={l.jobLead.company}/>
+          <span><strong>{l.jobLead.role}</strong><small>{l.jobLead.company} · {readable(l.jobLead.sourceType)}</small></span>
+          <b>{l.matchScore}%</b>
+        </button>)}
+      </aside>
+      <article className="detail panel">
+        <LeadDetailView lead={current} isExpired={expired(current)} hasKey={hasKey} candidateSkills={candidateSkills} busy={busy} onChangeStatus={change} onReextract={replace && hasKey ? reextract : undefined} onRemove={remove ? deleteLead : undefined} onCopy={copy}/>
+        {pasteId === current.jobLead.id && replace && hasKey && <CaptionPasteForm busy={!!busy} text={pasteText} setText={setPasteText} onSubmit={() => void reextract(current.jobLead.id, pasteText.trim())} onDismiss={() => { setPasteId(''); setPasteText('') }}/>}
+      </article>
+    </div>}
+    {!queue && rows.length > 0 && <div className="personal-leads">
+      {rows.map(l => {
+        const j = l.jobLead
+        const isExpired = expired(l)
+        const matchedSet = matchedSkillSet(candidateSkills, l.matchReason)
+        const hasProfile = matchedSet.size > 0
+        const ordered = hasProfile
+          ? [...j.skills].sort((a, b) => Number(matchedSet.has(normalizeSkillKey(b))) - Number(matchedSet.has(normalizeSkillKey(a))))
+          : j.skills
+        const metaLine = [
+          readable(j.sourceType),
+          j.workMode !== 'UNKNOWN' ? readable(j.workMode) : '',
+          j.experienceText || (j.experienceLevel !== 'UNKNOWN' ? readable(j.experienceLevel) : ''),
+          j.compensation || '',
+        ].filter(Boolean).join(' · ')
+        const unindexed = needsReindex(j)
+        return <article key={j.id} className="panel lead-card">
+          <div className="lead-card-head">
+            <CompanyMonogram company={j.company}/>
+            <div className="lead-card-title">
+              <h3>{j.role}</h3>
+              <p className="lead-company">{j.company}{j.location ? ' · ' + j.location : ''}</p>
+            </div>
+            <div className="lead-card-score">
+              <span className="badge badge-score">{l.matchScore}%</span>
+              <span className={'lead-state' + (isExpired || unindexed ? ' warn' : '')}>{isExpired ? 'Expired' : unindexed ? 'Unindexed' : readable(l.status)}</span>
+            </div>
+          </div>
+          <p className="lead-meta-line">{metaLine}</p>
+          {!!ordered.length && <ul className="skill-list compact-skills">
+            {ordered.slice(0, 3).map((s, n) => {
+              const matched = hasProfile && matchedSet.has(normalizeSkillKey(s))
+              return <li key={n} className={hasProfile ? (matched ? 'skill-matched' : 'skill-unmatched') : undefined}>
+                {matched && <Check size={12} aria-hidden="true"/>}{s}
+              </li>
+            })}
+            {ordered.length > 3 && <li className="skill-more">+{ordered.length - 3}</li>}
+          </ul>}
+          <p className="lead-summary">{j.summary || 'Open details to view match breakdown, outreach drafts, and job notes.'}</p>
+          <div className="lead-card-actions">
+            <div className="lead-card-group">
+              <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
+              <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey} compact/>
+              {j.applyUrl && !isExpired && <a className="button btn-compact" href={j.applyUrl} target="_blank" rel="noreferrer" aria-label={`Apply to ${j.role} at ${j.company}`}><ExternalLink/>Apply</a>}
+            </div>
+            {unindexed && replace && hasKey
+              ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => reextract(j.id)}>{busy === j.id ? <Loader2 className="spin"/> : <RefreshCw/>}{busy === j.id ? 'Re-indexing…' : 'Re-index'}</button>
+              : l.status === 'QUEUED'
+                ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => change(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 className="spin"/> : <Check/>}Mark applied</button>
+                : <button type="button" className="btn-compact" disabled={!!busy} onClick={() => change(j.id, 'QUEUED')}>{busy === j.id && <Loader2 className="spin"/>}Requeue</button>}
+          </div>
+        </article>
+      })}
+    </div>}
+    {detailLead && <Dialog title={detailLead.jobLead.role + ' · ' + detailLead.jobLead.company} close={() => { setDetailId(''); if (pasteId === detailLead.jobLead.id) setPasteId('') }} busy={!!busy}>
+      <div className="lead-detail-modal">
+        <LeadDetailView lead={detailLead} isExpired={expired(detailLead)} hasKey={hasKey} candidateSkills={candidateSkills} busy={busy} onChangeStatus={change} onReextract={replace && hasKey ? reextract : undefined} onRemove={remove ? deleteLead : undefined} onCopy={copy}/>
+        {pasteId === detailLead.jobLead.id && replace && hasKey && <CaptionPasteForm busy={!!busy} text={pasteText} setText={setPasteText} onSubmit={() => void reextract(detailLead.jobLead.id, pasteText.trim())}/>}
+      </div>
+    </Dialog>}
+  </>
 }

@@ -9,10 +9,10 @@ export const himalayas: Board = { key: 'himalayas', source: 'HIMALAYAS', complet
   }));
 } };
 export const remotive: Board = { key: 'remotive', source: 'REMOTIVE', complete: true, async load() {
-  const schema = z.object({ title: z.string(), company_name: z.string(), url: z.string(), candidate_required_location: z.string(), tags: z.array(z.string()).optional(), description: z.string().optional() });
+  const schema = z.object({ title: z.string(), company_name: z.string(), url: z.string(), candidate_required_location: z.string(), salary: z.string().nullish(), tags: z.array(z.string()).optional(), description: z.string().optional() });
   const data = jobsEnvelope(schema).parse(await json('https://remotive.com/api/remote-jobs'));
   return data.jobs.filter(j => /\b(india|worldwide|anywhere)\b/i.test(j.candidate_required_location) && !/\b(except|excluding|outside)\b/i.test(j.candidate_required_location)).map(j => listing.parse({
-    company: j.company_name, role: j.title, applyUrl: j.url, sourceUrl: j.url, location: j.candidate_required_location, remote: true, skills: j.tags, description: j.description,
+    company: j.company_name, role: j.title, applyUrl: j.url, sourceUrl: j.url, location: j.candidate_required_location, remote: true, skills: j.tags, compensation: j.salary ? "Salary " + j.salary : null, description: j.description,
   }));
 } };
 

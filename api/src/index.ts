@@ -1,20 +1,26 @@
 import { pathToFileURL } from 'node:url';
 import cors from 'cors';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
+import { z } from 'zod';
 import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { cronRouter } from './routes/cron.js';
 import { healthRouter } from './routes/health.js';
 
-import { auth } from './routes/auth.js';
+import { auth, optionalGeminiKey } from './routes/auth.js';
 import { workspace } from './routes/workspace.js';
-import { telegram } from './routes/telegram.js';
+import { handleTelegramUpdate, telegram } from './routes/telegram.js';
 import { extensionProfile } from './routes/integrations.js';
 import { prisma } from './lib/prisma.js';
+import { jobDetails } from './lib/jobDetails.js';
+import { naturalLanguageJobSearch } from './lib/nlSearch.js';
+import { claimTelegramTransport } from './lib/telegram.js';
 import { handle } from './middleware/errorHandler.js';
 export function createApp() {
   const app = express();
+  const allowedOrigins = env.CORS_ORIGIN.split(',').map(origin => origin.trim().replace(/\/$/, ''));
 
   app.use(helmet());
   app.use('/api', (_req, res, next) => {
@@ -26,14 +32,14 @@ export function createApp() {
   app.get('/api/extension/profile', extensionProfile);
   app.use(
     cors({
-      origin: env.CORS_ORIGIN.split(',').map((o) => o.trim()),
+      origin: allowedOrigins,
       credentials: true,
     }),
   );
   app.use(['/api/auth', '/api/workspace'], (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
-        (req.headers['x-refill-request'] !== '1' || (req.headers.origin && !env.CORS_ORIGIN.split(',').map(s => s.trim()).includes(req.headers.origin)))) {
+        (req.headers['x-refill-request'] !== '1' || (req.headers.origin && !allowedOrigins.includes(req.headers.origin)))) {
       res.status(403).json({ error: 'Invalid request origin.' });
       return;
     }
@@ -43,9 +49,25 @@ export function createApp() {
   app.use('/api/workspace', workspace);
   app.use(express.json({ limit: '4mb' }));
 
+  const searchLimit = rateLimit({
+    windowMs: 60_000,
+    limit: 15,
+    validate: { xForwardedForHeader: false },
+    message: { error: 'Please wait a minute before running another web search.' },
+  });
+
   app.get('/api/discovery', handle(async (req,res) => {
     const after = typeof req.query.after === 'string' ? req.query.after : '';
-    res.json(await prisma.jobLead.findMany({ where: { ...(after ? {id: {gt: after}} : {}), ownerId: null, linkStatus: 'OPEN', OR: [{deadline: null},{deadline: {gt: new Date()}}] }, select: { id: true, role: true, company: true, location: true, attribution: true, sourceType: true, sourceUrl: true, applyUrl: true }, orderBy: { id: 'asc' }, take: 100 }));
+    const jobs = await prisma.jobLead.findMany({ where: { ...(after ? {id: {gt: after}} : {}), ownerId: null, linkStatus: 'OPEN', OR: [{deadline: null},{deadline: {gt: new Date()}}] }, select: { rawSourceText: true, summary: true, experienceText: true, compensation: true, skills: true, experienceLevel: true, id: true, role: true, company: true, location: true, attribution: true, sourceType: true, sourceUrl: true, applyUrl: true }, orderBy: { id: 'asc' }, take: 100 });
+    res.json(jobs.map(jobDetails));
+  }));
+  app.post('/api/discovery/search', searchLimit, handle(async (req, res) => {
+    const { query, forceWeb } = z.object({
+      query: z.string().trim().min(2).max(300),
+      forceWeb: z.boolean().optional(),
+    }).strict().parse(req.body);
+    const geminiKey = await optionalGeminiKey(req);
+    res.json(await naturalLanguageJobSearch({ query, forceWeb, geminiKey }));
   }));
   app.use('/api/health', healthRouter);
   app.use('/api/cron', cronRouter);
@@ -59,5 +81,8 @@ export function createApp() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  createApp().listen(env.PORT, () => console.log('Refill API listening on port ' + env.PORT));
+  createApp().listen(env.PORT, () => {
+    console.log('Refill API listening on port ' + env.PORT);
+    void claimTelegramTransport(handleTelegramUpdate);
+  });
 }

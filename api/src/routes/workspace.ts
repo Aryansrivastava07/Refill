@@ -1,11 +1,15 @@
 import express, { Router } from 'express';
-import { captureLead, captureSchema, userKey } from '../lib/capture.js';
-import { wakeSnoozed } from '../lib/queue.js';
+import { captureLead, captureSchema, expandSourceContent, extractLeadFromContent, userKey } from '../lib/capture.js';
+import { aiRankJobs } from '../lib/aiMatching.js';
+import { jobDetails } from '../lib/jobDetails.js';
+import { leadKey } from '../lib/leadKey.js';
+import { basicDraft, candidateForRank, rank, resolveKey, syncUserQueue, wakeSnoozed } from '../lib/queue.js';
+import { eligibleQueueItems, minimumMatch, morningSelection, queueOrder } from '../lib/morningQueue.js';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { encryptSecret } from '../lib/crypto.js';
-import { candidateSchema, extract } from '../lib/gemini.js';
+import { candidateSchema, extract, webUrl } from '../lib/gemini.js';
 import { fileSchema, resumePart } from '../lib/uploads.js';
 import { handle, HttpError } from '../middleware/errorHandler.js';
 import { requireUser } from './auth.js';
@@ -25,8 +29,23 @@ workspace.put('/key', express.json({ limit: '2kb' }), handle(async (req, res) =>
 workspace.delete('/key', handle(async (_req, res) => {
   res.json(await prisma.user.update({ where: { id: res.locals.user.id }, data: { geminiApiKeyEnc: null, geminiKeyLast4: null }, select: keyResponse }));
 }));
+const profileView = { parsedJson: true, resumeFileName: true, updatedAt: true } as const;
+function profileData(parsed: z.infer<typeof candidateSchema>) {
+  const { projects: _, rawResumeText: _transcript, ...fields } = parsed;
+  return { ...fields, parsedJson: parsed };
+}
 workspace.get('/profile', handle(async (_req, res) => {
-  res.json(await prisma.candidateProfile.findUnique({ where: { userId: res.locals.user.id }, select: { parsedJson: true, resumeFileName: true } }));
+  res.json(await prisma.candidateProfile.findUnique({ where: { userId: res.locals.user.id }, select: profileView }));
+}));
+workspace.put('/profile', body, handle(async (req, res) => {
+  const { parsed, updatedAt } = z.object({ parsed: candidateSchema, updatedAt: z.string().datetime() }).strict().parse(req.body);
+  const userId = res.locals.user.id;
+  const saved = await prisma.candidateProfile.updateManyAndReturn({
+    where: { userId, updatedAt: new Date(updatedAt) }, data: profileData(parsed), select: profileView,
+  });
+  if (!saved.length) throw new HttpError(409, 'Your profile changed since you opened it. Reload the page to edit the latest version.');
+  await syncUserQueue(userId);
+  res.json(saved[0]);
 }));
 workspace.post('/profile', aiLimit, body, handle(async (req, res) => {
   const input = z.union([z.object({ text: z.string().trim().min(1).max(100000) }).strict(), z.object({ file: fileSchema }).strict()]).parse(req.body);
@@ -35,19 +54,352 @@ workspace.post('/profile', aiLimit, body, handle(async (req, res) => {
   const part = 'file' in input ? await resumePart(input.file) : { text: input.text };
   const parsed = await extract(key, 'Parse this candidate resume. Transcribe its readable text into rawResumeText. For unrelated content leave all fields empty.', [part], candidateSchema);
   if (!(parsed.fullName || parsed.skills.length || parsed.projects.length || parsed.email)) throw new HttpError(422, 'No candidate details were found in this resume.');
-  const { projects: _, ...fields } = parsed;
-  const data = { ...fields, parsedJson: parsed, rawResumeText: 'text' in part ? part.text : parsed.rawResumeText, resumeFileName: 'file' in input ? input.file.name : null };
-  res.json(await prisma.candidateProfile.upsert({ where: { userId }, create: { userId, ...data }, update: data, select: { parsedJson: true, resumeFileName: true } }));
+  const data = { ...profileData(parsed), rawResumeText: 'text' in part ? part.text : parsed.rawResumeText, resumeFileName: 'file' in input ? input.file.name : null };
+  const saved = await prisma.candidateProfile.upsert({ where: { userId }, create: { userId, ...data }, update: data, select: profileView });
+  await syncUserQueue(userId);
+  res.json(saved);
 }));
-workspace.get('/leads', handle(async (_req, res) => {
-  await wakeSnoozed(res.locals.user.id);
-  res.json(await prisma.queueItem.findMany({ where: { userId: res.locals.user.id }, select: { status: true, matchScore: true, matchReason: true, coldEmailSubject: true, coldEmailBody: true, referralDmBody: true, jobLead: { select: {
+const cvResponseSchema = z.object({
+  cv: z.string().trim().min(1).max(40000),
+  assessment: z.string().trim().min(1).max(2000),
+  suggestions: z.array(z.string().min(1).max(1500)).max(8).default([]),
+  changelog: z.object({
+    added: z.array(z.string().trim().min(1).max(400)).max(10).default([]),
+    modified: z.array(z.string().trim().min(1).max(400)).max(10).default([]),
+    omitted: z.array(z.string().trim().min(1).max(400)).max(10).default([]),
+  }).default({ added: [], modified: [], omitted: [] }),
+  structured: z.object({
+    fullName: z.string().trim().max(160).default(''),
+    headline: z.string().trim().max(200).default(''),
+    contactLine: z.array(z.string().trim().min(1).max(200)).max(8).default([]),
+    summary: z.string().trim().max(1500).default(''),
+    skillGroups: z.array(z.object({
+      label: z.string().trim().min(1).max(80),
+      skills: z.array(z.string().trim().min(1).max(80)).max(30).default([]),
+    })).max(8).default([]),
+    sections: z.array(z.object({
+      title: z.string().trim().min(1).max(120),
+      items: z.array(z.object({
+        heading: z.string().trim().max(200).default(''),
+        subheading: z.string().trim().max(200).default(''),
+        dateOrMeta: z.string().trim().max(120).default(''),
+        location: z.string().trim().max(120).default(''),
+        bullets: z.array(z.string().trim().min(1).max(600)).max(12).default([]),
+      })).max(20).default([]),
+    })).max(10).default([]),
+  }),
+});
+const placeholderValue = /^(?:unknown|unspecified|n\/?a|none|null|not\s+(?:specified|provided|disclosed|available))$/i;
+
+function cleanCvString(value: string) {
+  const trimmed = value.trim();
+  return placeholderValue.test(trimmed) ? '' : trimmed;
+}
+
+function sanitizeCvResult(result: z.input<typeof cvResponseSchema> | z.output<typeof cvResponseSchema>) {
+  const s = result.structured || {};
+  const structured = {
+    fullName: cleanCvString(s.fullName || ''),
+    headline: cleanCvString(s.headline || ''),
+    contactLine: (s.contactLine || []).map(cleanCvString).filter(Boolean),
+    summary: cleanCvString(s.summary || ''),
+    skillGroups: (s.skillGroups || [])
+      .map(g => ({
+        label: cleanCvString(g.label),
+        skills: (g.skills || []).map(cleanCvString).filter(Boolean),
+      }))
+      .filter(g => g.label && g.skills.length > 0),
+    sections: (s.sections || [])
+      .map(sec => ({
+        title: cleanCvString(sec.title),
+        items: (sec.items || [])
+          .map(item => ({
+            heading: cleanCvString(item.heading || ''),
+            subheading: cleanCvString(item.subheading || ''),
+            dateOrMeta: cleanCvString(item.dateOrMeta || ''),
+            location: cleanCvString(item.location || ''),
+            bullets: (item.bullets || []).map(cleanCvString).filter(Boolean),
+          }))
+          .filter(item => item.heading || item.subheading || item.dateOrMeta || item.location || item.bullets.length > 0),
+      }))
+      .filter(sec => sec.title && sec.items.length > 0),
+  };
+
+  const cv = result.cv
+    .split(/\r?\n/)
+    .map(line => line.replace(/\b(?:UNKNOWN|Unspecified)\b\s*[|·•-]?\s*/g, '').replace(/\s*[|·]\s*$/g, '').trimEnd())
+    .filter(line => !placeholderValue.test(line.trim()))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return {
+    cv: cv || result.cv,
+    assessment: result.assessment,
+    suggestions: result.suggestions || [],
+    changelog: {
+      added: result.changelog?.added || [],
+      modified: result.changelog?.modified || [],
+      omitted: result.changelog?.omitted || [],
+    },
+    structured,
+  };
+}
+
+workspace.post('/cv', aiLimit, express.json({ limit: '2kb' }), handle(async (req, res) => {
+  const { jobId } = z.object({ jobId: z.string().min(1).max(128).optional() }).strict().parse(req.body);
+  const userId = res.locals.user.id;
+  const profile = await prisma.candidateProfile.findUnique({
+    where: { userId },
+    select: {
+      parsedJson: true, fullName: true, email: true, phone: true, location: true, linkedinUrl: true, githubUrl: true,
+      portfolioUrl: true, experienceLevel: true, yearsOfExperience: true, targetRoles: true, skills: true, workModes: true, rawResumeText: true,
+    },
+  });
+  const rawCandidate = (profile?.parsedJson as Record<string, unknown> | null) || (profile && (profile.fullName || profile.skills?.length || profile.rawResumeText || profile.email) ? {
+    fullName: profile.fullName, email: profile.email, phone: profile.phone, location: profile.location,
+    linkedinUrl: profile.linkedinUrl, githubUrl: profile.githubUrl, portfolioUrl: profile.portfolioUrl,
+    experienceLevel: profile.experienceLevel, yearsOfExperience: profile.yearsOfExperience,
+    targetRoles: profile.targetRoles, skills: profile.skills, workModes: profile.workModes,
+    projects: [], rawResumeText: profile.rawResumeText,
+  } : null);
+  if (!rawCandidate) throw new HttpError(409, 'Add your resume in Profile & Resume first.');
+  const candidate = Object.fromEntries(
+    Object.entries(rawCandidate).flatMap(([k, v]) => {
+      if (v == null || v === '' || (typeof v === 'string' && placeholderValue.test(v.trim()))) return [];
+      if (Array.isArray(v)) {
+        const cleaned = v.filter(item => typeof item !== 'string' || !placeholderValue.test(item.trim()));
+        return cleaned.length ? [[k, cleaned]] : [];
+      }
+      return [[k, v]];
+    }),
+  );
+  const job = jobId && await prisma.jobLead.findFirst({ where: { id: jobId, OR: [{ ownerId: userId }, { ownerId: null }] },
+    select: { role: true, company: true, location: true, workMode: true, skills: true, summary: true, compensation: true, eligibility: true, rawSourceText: true, experienceLevel: true, experienceText: true } });
+  if (jobId && !job) throw new HttpError(404, 'Job unavailable.');
+  const result = await extract(await userKey(userId),
+    [
+      'Build a tailored, ATS-ready professional CV for this candidate. Put the candidate person name (not job title) in structured.fullName and role title in structured.headline.',
+      'NEVER write "UNKNOWN", "Unspecified", "N/A", "None", or "null" anywhere in `cv` or `structured`—if any field (location, headline, dates, link, grade) is missing or unknown, omit it completely or use an empty string "".',
+      'IMMUTABLE RULES: Preserve Education (degree, institution, dates, grades) and Experience facts (employers, job titles, employment dates) exactly as stated—never alter them and NEVER put Education or Experience-duration/years-of-experience gaps in `suggestions`.',
+      'TAILORING RULES: When a job is provided, tailor `cv` and `structured` directly for that role: (1) add any job-required technical skills/tools that are missing from the resume into `skillGroups` (and weave aligned terminology into summary/bullets where truthful) so the CV reflects the job requirements; (2) reorder or prioritize the most relevant projects and experience bullets first (reverse-chronological order for experience); (3) trim or omit low-relevance items only if needed for clarity.',
+      'CHANGELOG & SUGGESTIONS: Populate `changelog.added` with every skill/keyword/detail added to the CV (noting when a newly added skill should be verified by the candidate before submitting), `changelog.modified` with summary/bullet/ordering edits made, and `changelog.omitted` with anything condensed or omitted. In `suggestions`, only include optional actionable improvements the candidate can still decide on (never immutable education or years-of-experience dates). Return an empty `suggestions` array if no extra edits are needed.',
+    ].join(' '),
+    [{ text: JSON.stringify({ candidate, job: job ? { ...job, rawSourceText: job.rawSourceText?.slice(0, 6000) || null } : null }) }],
+    cvResponseSchema);
+  res.json(sanitizeCvResult(result));
+}));
+const leadSelect = {
+  status: true, matchScore: true, matchReason: true, coldEmailSubject: true, coldEmailBody: true, referralDmBody: true,
+  jobLead: { select: {
+    ownerId: true, rawSourceText: true, summary: true, experienceText: true, compensation: true,
     id: true, company: true, role: true, location: true, sourceType: true, sourceUrl: true, applyUrl: true, skills: true,
     linkStatus: true, attribution: true, eligibility: true, deadline: true, recruiterEmail: true, workMode: true, experienceLevel: true,
-  } } }, orderBy: [{ matchScore: 'desc' }, { createdAt: 'desc' }] }));
+  } },
+} as const;
+workspace.get('/leads', handle(async (req, res) => {
+  const userId = res.locals.user.id;
+  const morning = req.query.view === 'morning';
+  const social = req.query.view === 'social';
+  await wakeSnoozed(userId);
+  const where = morning
+    ? eligibleQueueItems(userId, new Date())
+    : social
+      ? {
+          userId,
+          jobLead: {
+            ownerId: userId,
+            OR: [
+              { sourceType: { in: ['TELEGRAM_POST', 'INSTAGRAM_REEL', 'LINKEDIN_URL'] as ('TELEGRAM_POST' | 'INSTAGRAM_REEL' | 'LINKEDIN_URL')[] } },
+              { sourceType: 'MANUAL' as const, attribution: null },
+            ],
+          },
+        }
+      : {
+          userId,
+          OR: [
+            { matchScore: { gte: minimumMatch } },
+            { jobLead: { ownerId: userId } },
+          ],
+        };
+  let rows = await prisma.queueItem.findMany({ where, select: leadSelect, orderBy: queueOrder });
+  const hasLegacyScore = rows.some(item => /\bSkills \d+\/40\b/.test(item.matchReason || ''));
+  if ((!rows.length && !social) || hasLegacyScore) {
+    const hasProfile = await prisma.candidateProfile.findUnique({ where: { userId }, select: { id: true } });
+    if (hasProfile) {
+      await syncUserQueue(userId, { skipAi: true });
+      rows = await prisma.queueItem.findMany({ where, select: leadSelect, orderBy: queueOrder });
+    }
+  }
+  const selected = morning ? morningSelection(rows) : rows;
+  res.json(selected.map(item => ({ ...item, jobLead: jobDetails(item.jobLead) })));
+}));
+workspace.post('/leads/refresh', handle(async (_req, res) => {
+  await syncUserQueue(res.locals.user.id);
+  res.sendStatus(204);
+}));
+const saveSearchListingSchema = z.union([
+  z.object({ jobLeadId: z.string().min(1).max(128) }).strict(),
+  z.object({
+    listing: z.object({
+      company: z.string().trim().min(1).max(250),
+      role: z.string().trim().min(1).max(250),
+      location: z.string().trim().max(250).default('Remote'),
+      sourceType: z.enum(['GREENHOUSE', 'LEVER', 'ASHBY', 'HIMALAYAS', 'REMOTIVE', 'MANUAL']).default('MANUAL'),
+      workMode: z.enum(['REMOTE', 'HYBRID', 'ONSITE', 'UNKNOWN']).default('UNKNOWN'),
+      experienceLevel: z.enum(['INTERN', 'FRESHER', 'JUNIOR', 'MID', 'SENIOR', 'UNKNOWN']).default('UNKNOWN'),
+      skills: z.array(z.string().trim().min(1).max(100)).max(50).default([]),
+      summary: z.string().trim().max(4000).nullish(),
+      compensation: z.string().trim().max(300).nullish(),
+      experienceText: z.string().trim().max(300).nullish(),
+      applyUrl: webUrl,
+      sourceUrl: webUrl.nullish(),
+      attribution: z.string().trim().max(100).nullish(),
+    }).strict(),
+  }).strict(),
+]);
+workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req, res) => {
+  const input = saveSearchListingSchema.parse(req.body);
+  const userId = res.locals.user.id;
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true, profile: true, geminiApiKeyEnc: true } });
+
+  const source = 'jobLeadId' in input
+    ? await prisma.jobLead.findFirst({ where: { id: input.jobLeadId, ownerId: null, linkStatus: 'OPEN' } })
+    : null;
+  if ('jobLeadId' in input && !source) throw new HttpError(404, 'Open job not found.');
+
+  const item = source
+    ? {
+        company: source.company,
+        role: source.role,
+        location: source.location,
+        sourceType: source.sourceType,
+        workMode: source.workMode,
+        experienceLevel: source.experienceLevel,
+        skills: source.skills,
+        summary: source.summary,
+        compensation: source.compensation,
+        experienceText: source.experienceText,
+        rawSourceText: source.rawSourceText,
+        eligibility: source.eligibility,
+        deadline: source.deadline,
+        recruiterEmail: source.recruiterEmail,
+        applyUrl: source.applyUrl,
+        sourceUrl: source.sourceUrl ?? source.applyUrl,
+        attribution: source.attribution ?? 'Open roles',
+      }
+    : {
+        ...('listing' in input ? input.listing : null)!,
+        rawSourceText: ('listing' in input ? input.listing.summary : null) ?? null,
+        eligibility: ('listing' in input ? input.listing.location : null) || null,
+        deadline: null,
+        recruiterEmail: null,
+        attribution: ('listing' in input ? input.listing.attribution : null) ?? 'Web search',
+      };
+
+  const dedupeKey = leadKey(item.company, item.role, item.applyUrl);
+  const savedLead = await prisma.jobLead.upsert({
+    where: { scopeKey_dedupeKey: { scopeKey: userId, dedupeKey } },
+    create: {
+      ownerId: userId,
+      scopeKey: userId,
+      dedupeKey,
+      sourceType: item.sourceType,
+      sourceUrl: item.sourceUrl ?? item.applyUrl,
+      applyUrl: item.applyUrl,
+      company: item.company,
+      role: item.role,
+      location: item.location || 'Unspecified',
+      workMode: item.workMode,
+      experienceLevel: item.experienceLevel,
+      skills: item.skills,
+      summary: item.summary ?? null,
+      compensation: item.compensation ?? null,
+      experienceText: item.experienceText ?? null,
+      rawSourceText: item.rawSourceText ?? null,
+      eligibility: item.eligibility ?? null,
+      deadline: item.deadline ?? null,
+      recruiterEmail: item.recruiterEmail ?? null,
+      attribution: item.attribution,
+      linkStatus: 'OPEN',
+    },
+    update: {
+      summary: item.summary ?? undefined,
+      compensation: item.compensation ?? undefined,
+      experienceText: item.experienceText ?? undefined,
+      rawSourceText: item.rawSourceText ?? undefined,
+      skills: item.skills.length ? item.skills : undefined,
+      linkStatus: 'OPEN',
+    },
+  });
+
+  let match = rank(savedLead, candidateForRank(user.profile));
+  const key = resolveKey(user.geminiApiKeyEnc);
+  if (key && user.profile) {
+    const aiMap = await aiRankJobs(key, user.profile, [savedLead]);
+    match = aiMap.get(savedLead.id) ?? match;
+  }
+  const fallback = basicDraft(savedLead, user.profile?.fullName || user.name);
+  await prisma.queueItem.upsert({
+    where: { userId_jobLeadId: { userId, jobLeadId: savedLead.id } },
+    create: { userId, jobLeadId: savedLead.id, ...match, status: 'QUEUED', ...fallback },
+    update: { ...match, status: 'QUEUED', snoozedUntil: null },
+  });
+  res.json({ id: savedLead.id, matchScore: match.matchScore });
 }));
 workspace.post('/leads', aiLimit, body, handle(async (req, res) => {
-  res.json({ id: await captureLead(res.locals.user.id, captureSchema.parse(req.body)) });
+  res.json(await captureLead(res.locals.user.id, captureSchema.parse(req.body)));
+}));
+workspace.post('/leads/:id/reextract', aiLimit, express.json({ limit: '100kb' }), handle(async (req, res) => {
+  const userId = res.locals.user.id;
+  const jobLeadId = String(req.params.id);
+  const { text: pastedText } = z.object({ text: z.string().trim().max(100000).optional() }).parse(req.body ?? {});
+  const existing = await prisma.jobLead.findFirst({ where: { id: jobLeadId, ownerId: userId } });
+  if (!existing) throw new HttpError(404, 'Saved lead not found.');
+
+  const key = await userKey(userId);
+  const initialText = pastedText || existing.rawSourceText || undefined;
+  const expanded = await expandSourceContent(existing.sourceUrl ?? undefined, initialText);
+  if (!expanded.sourceText?.trim() && !expanded.mediaParts.length && !existing.sourceUrl) {
+    throw new HttpError(422, 'No caption or readable URL is stored for this lead.');
+  }
+
+  const parsed = await extractLeadFromContent({
+    key,
+    url: existing.sourceUrl ?? undefined,
+    ...expanded,
+  });
+  const sourceText = expanded.sourceText || existing.rawSourceText || null;
+  const updatedLead = await prisma.jobLead.update({
+    where: { id: existing.id },
+    data: {
+      company: parsed.company || existing.company,
+      role: parsed.role || existing.role,
+      location: parsed.location || existing.location,
+      workMode: parsed.workMode !== 'UNKNOWN' ? parsed.workMode : existing.workMode,
+      experienceLevel: parsed.experienceLevel !== 'UNKNOWN' ? parsed.experienceLevel : existing.experienceLevel,
+      summary: parsed.summary || existing.summary,
+      compensation: parsed.compensation || existing.compensation,
+      experienceText: parsed.experienceText || existing.experienceText,
+      eligibility: parsed.eligibility || existing.eligibility,
+      deadline: parsed.deadline && !Number.isNaN(Date.parse(parsed.deadline)) ? new Date(parsed.deadline) : existing.deadline,
+      recruiterEmail: parsed.recruiterEmail || existing.recruiterEmail,
+      applyUrl: parsed.applyUrl || existing.applyUrl,
+      skills: parsed.skills.length ? parsed.skills : existing.skills,
+      rawSourceText: sourceText,
+    },
+  });
+
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true, profile: true } });
+  const match = rank(updatedLead, candidateForRank(user.profile));
+  const fallback = basicDraft(updatedLead, user.profile?.fullName || user.name);
+  const updatedQueue = await prisma.queueItem.upsert({
+    where: { userId_jobLeadId: { userId, jobLeadId: updatedLead.id } },
+    create: { userId, jobLeadId: updatedLead.id, ...match, ...fallback },
+    update: match,
+    select: leadSelect,
+  });
+  res.json({ ...updatedQueue, jobLead: jobDetails(updatedQueue.jobLead) });
 }));
 workspace.patch('/leads/:id', express.json({ limit: '1kb' }), handle(async (req, res) => {
   const { status } = z.object({ status: z.enum(['APPLIED','QUEUED','SNOOZED','SKIPPED']) }).parse(req.body);
@@ -55,5 +407,16 @@ workspace.patch('/leads/:id', express.json({ limit: '1kb' }), handle(async (req,
     status, appliedAt: status === 'APPLIED' ? new Date() : null, snoozedUntil: status === 'SNOOZED' ? new Date(Date.now() + 86400000) : null,
   } });
   if (!result.count) throw new HttpError(404, 'Lead not found.');
+  res.sendStatus(204);
+}));
+workspace.delete('/leads/:id', handle(async (req, res) => {
+  const userId = res.locals.user.id;
+  const jobLeadId = String(req.params.id);
+  const deleted = await prisma.$transaction(async tx => {
+    const removedQueue = await tx.queueItem.deleteMany({ where: { userId, jobLeadId } });
+    const removedOwned = await tx.jobLead.deleteMany({ where: { id: jobLeadId, ownerId: userId } });
+    return removedQueue.count + removedOwned.count;
+  });
+  if (!deleted) throw new HttpError(404, 'Lead not found.');
   res.sendStatus(204);
 }));
