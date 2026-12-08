@@ -5,6 +5,7 @@ import { decryptSecret } from './crypto.js';
 import { extract } from './gemini.js';
 import { env } from '../config/env.js';
 import { aiRankJobs, type AiJob } from './aiMatching.js';
+import { classifyJobRegion, isExplicitForeignLocationQuery, selectIndiaPreferredMix } from './indiaPreference.js';
 import { curatedLimit, minimumMatch } from './morningQueue.js';
 import { rank } from './matching.js';
 export { rank } from './matching.js';
@@ -108,11 +109,20 @@ export async function syncUserQueue(userId: string, options: { skipAi?: boolean 
   }
 
   const name = user.profile?.fullName || user.name;
-  const eligibleNewGlobal = scoredNewGlobal
+  const foreignRequested = user.profile?.location
+    ? isExplicitForeignLocationQuery([user.profile.location.toLowerCase()])
+    : false;
+  const matchedNewGlobal = scoredNewGlobal
     .map(entry => ({ job: entry.job, ...(aiScores.get(entry.job.id) ?? { matchScore: entry.matchScore, matchReason: entry.matchReason }) }))
     .filter(entry => entry.matchScore >= minimumMatch)
-    .sort((a, b) => b.matchScore - a.matchScore)
-    .slice(0, leadsSyncLimit);
+    .sort((a, b) => b.matchScore - a.matchScore);
+  const eligibleNewGlobal = foreignRequested
+    ? matchedNewGlobal.slice(0, leadsSyncLimit)
+    : selectIndiaPreferredMix(
+        matchedNewGlobal.filter(entry => classifyJobRegion(entry.job) !== 'FOREIGN'),
+        entry => classifyJobRegion(entry.job),
+        { limit: leadsSyncLimit, targetIndiaRatio: env.INDIA_PREFERENCE_RATIO, allowGlobalFallbackWhenEmpty: true },
+      );
 
   for (const { job, ...match } of eligibleNewGlobal) {
     updates.push(
@@ -156,7 +166,17 @@ export async function prepareQueues() {
       .map(entry => ({ job: entry.job, ...(aiScores.get(entry.job.id) ?? { matchScore: entry.matchScore, matchReason: entry.matchReason }) }))
       .sort((a, b) => b.matchScore - a.matchScore);
 
-    const matching = refinedGlobal.filter(item => item.matchScore >= minimumMatch).slice(0, leadsSyncLimit);
+    const foreignRequested = user.profile?.location
+      ? isExplicitForeignLocationQuery([user.profile.location.toLowerCase()])
+      : false;
+    const rawMatching = refinedGlobal.filter(item => item.matchScore >= minimumMatch);
+    const matching = foreignRequested
+      ? rawMatching.slice(0, leadsSyncLimit)
+      : selectIndiaPreferredMix(
+          rawMatching.filter(item => classifyJobRegion(item.job) !== 'FOREIGN'),
+          item => classifyJobRegion(item.job),
+          { limit: leadsSyncLimit, targetIndiaRatio: env.INDIA_PREFERENCE_RATIO, allowGlobalFallbackWhenEmpty: true },
+        );
     const matchingIds = new Set(matching.map(item => item.job.id));
 
     for (const { job, ...match } of refinedGlobal) {

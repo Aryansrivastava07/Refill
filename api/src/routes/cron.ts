@@ -3,7 +3,7 @@ import type { CronJobType } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import { requireCronSecret } from '../middleware/cronAuth.js';
 import { handle, HttpError } from '../middleware/errorHandler.js';
-import { boards, refreshBoard, verifyLinks } from '../lib/discovery.js';
+import { boards, refreshBoard, refreshFreshIndiaBoards, verifyLinks } from '../lib/discovery.js';
 import { prisma } from '../lib/prisma.js';
 import { prepareQueues, wakeSnoozed } from '../lib/queue.js';
 import { digests } from '../lib/telegram.js';
@@ -59,3 +59,7 @@ for (const [path, type] of [['nightly-crawl','NIGHTLY_CRAWL'],['morning-digest',
     res.status(result.status === 'SUCCESS' ? 200 : 502).json(result);
   }));
 }
+cronRouter.post('/fresh-crawl', handle(async (_req, res) => {
+  const result = await refreshFreshIndiaBoards();
+  res.json({ ok: true, ...result });
+}));

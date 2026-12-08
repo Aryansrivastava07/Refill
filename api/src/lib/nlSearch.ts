@@ -1,8 +1,17 @@
 import { z } from 'zod';
 import { searchWebJobs, webUrl } from './gemini.js';
+import { classifyJobRegion, isExplicitForeignLocationQuery, selectIndiaPreferredMix } from './indiaPreference.js';
 import { jobDetails } from './jobDetails.js';
 import { leadKey } from './leadKey.js';
 import { prisma } from './prisma.js';
+import {
+  fetchIndeedIndiaJobs,
+  fetchInternshalaJobs,
+  fetchNaukriJobs,
+  fetchTimesJobs,
+  fetchUnstopJobs,
+} from '../scrapers/indiaBoards.js';
+import type { Listing } from '../scrapers/shared.js';
 
 export type WorkMode = 'REMOTE' | 'HYBRID' | 'ONSITE' | 'UNKNOWN';
 export type ExperienceLevel = 'INTERN' | 'FRESHER' | 'JUNIOR' | 'MID' | 'SENIOR' | 'UNKNOWN';
@@ -291,7 +300,9 @@ export function scoreSearchMatch(job: SearchCandidate, intent: SearchIntent): { 
     }
   }
 
-  // 5. Location match (+10 pts; enforce when specific region requested)
+  // 5. Location match (+10 pts; enforce when specific region requested, prefer India up to 90% when unspecified)
+  const foreignRequested = isExplicitForeignLocationQuery(intent.locations);
+  const region = classifyJobRegion(job);
   if (intent.locations.length > 0) {
     const specificLocations = intent.locations.filter(l => !['worldwide', 'anywhere', 'global'].includes(l));
     const matchesLoc = intent.locations.some(loc => {
@@ -306,6 +317,15 @@ export function scoreSearchMatch(job: SearchCandidate, intent: SearchIntent): { 
       score += 6;
       highlights.push('Worldwide / India eligible');
     } else if (specificLocations.length > 0 && locationLower && !/remote|unspecified/.test(locationLower)) {
+      return { score: 0, highlights: [] };
+    }
+  } else if (!foreignRequested) {
+    if (region === 'INDIA') {
+      score += 10;
+      highlights.push('India preferred');
+    } else if (region === 'GLOBAL_ELIGIBLE') {
+      score += 4;
+    } else {
       return { score: 0, highlights: [] };
     }
   }
@@ -374,7 +394,9 @@ async function crawlHimalayas(intent: SearchIntent): Promise<SearchCandidate[]> 
   const terms = [...intent.skills, ...intent.keywords].slice(0, 4).join(' ') || intent.rawQuery;
   const url = new URL('https://himalayas.app/jobs/api/search');
   url.searchParams.set('q', terms);
-  if (intent.locations.includes('india')) url.searchParams.set('country', 'IN');
+  if (!isExplicitForeignLocationQuery(intent.locations)) {
+    url.searchParams.set('country', 'IN');
+  }
   const schema = z.object({
     jobs: z.array(z.object({
       title: z.string(),
@@ -418,8 +440,9 @@ async function crawlHimalayas(intent: SearchIntent): Promise<SearchCandidate[]> 
 
 async function crawlJobicy(intent: SearchIntent): Promise<SearchCandidate[]> {
   const tags = [...intent.skills, ...intent.keywords].slice(0, 3).join(',');
-  const url = new URL('https://jobicy.com/api/jobs');
-  url.searchParams.set('count', '25');
+  const url = new URL('https://jobicy.com/api/v2/remote-jobs');
+  url.searchParams.set('count', '30');
+  if (!isExplicitForeignLocationQuery(intent.locations)) url.searchParams.set('geo', 'india');
   if (tags.length >= 2) url.searchParams.set('tag', tags.slice(0, 120));
   const schema = z.object({
     jobs: z.array(z.object({
@@ -567,11 +590,43 @@ async function crawlGeminiSearch(geminiKey: string, query: string): Promise<Sear
   });
 }
 
+function boardListingsToCandidates(prefix: string, items: Listing[], fallbackAttribution: string): SearchCandidate[] {
+  return items.map((j, idx) => ({
+    id: `web-${prefix}-${idx}-${leadKey(j.company, j.role, j.applyUrl).slice(0, 10)}`,
+    role: j.role,
+    company: j.company,
+    location: j.location,
+    sourceType: 'MANUAL',
+    sourceUrl: j.sourceUrl,
+    applyUrl: j.applyUrl,
+    attribution: j.attribution ?? fallbackAttribution,
+    workMode: j.workMode ?? (j.remote ? 'REMOTE' : 'UNKNOWN'),
+    experienceLevel: j.experienceLevel ?? inferExperienceLevel(j.role, j.description),
+    experienceText: j.experienceText ?? null,
+    compensation: j.compensation ?? null,
+    summary: j.description ? cleanText(j.description).slice(0, 360) : null,
+    rawSourceText: j.description || null,
+    eligibility: j.location || null,
+    skills: j.skills || [],
+  }));
+}
+
 export async function crawlWebJobs(intent: SearchIntent, geminiKey = ''): Promise<{ candidates: SearchCandidate[]; crawledSources: string[] }> {
+  const foreignRequested = isExplicitForeignLocationQuery(intent.locations);
+  const terms = [...intent.skills, ...intent.keywords].slice(0, 4).join(' ') || intent.rawQuery;
   const tasks: Array<{ name: string; run: Promise<SearchCandidate[]> }> = [
+    ...(!foreignRequested
+      ? [
+          { name: 'Naukri', run: fetchNaukriJobs(terms).then(rows => boardListingsToCandidates('naukri', rows, 'Naukri')) },
+          { name: 'Indeed India', run: fetchIndeedIndiaJobs(terms).then(rows => boardListingsToCandidates('indeed', rows, 'Indeed India')) },
+          { name: 'Unstop', run: fetchUnstopJobs(terms).then(rows => boardListingsToCandidates('unstop', rows, 'Unstop')) },
+          { name: 'Internshala', run: fetchInternshalaJobs(terms).then(rows => boardListingsToCandidates('internshala', rows, 'Internshala')) },
+          { name: 'TimesJobs', run: fetchTimesJobs(terms).then(rows => boardListingsToCandidates('timesjobs', rows, 'TimesJobs')) },
+        ]
+      : []),
     { name: 'Himalayas', run: crawlHimalayas(intent) },
     { name: 'Jobicy', run: crawlJobicy(intent) },
-    { name: 'Arbeitnow', run: crawlArbeitnow() },
+    ...(foreignRequested ? [{ name: 'Arbeitnow', run: crawlArbeitnow() }] : []),
     { name: 'Remotive', run: crawlRemotive() },
   ];
   if (geminiKey.trim()) {
@@ -641,7 +696,15 @@ function rankCandidates(candidates: SearchCandidate[], intent: SearchIntent, ori
     seen.add(key);
     ranked.push(toResult(job, score, highlights, origin));
   }
-  return ranked.sort((a, b) => b.relevanceScore - a.relevanceScore).slice(0, 30);
+  const sorted = ranked.sort((a, b) => b.relevanceScore - a.relevanceScore);
+  if (isExplicitForeignLocationQuery(intent.locations)) {
+    return sorted.slice(0, 30);
+  }
+  return selectIndiaPreferredMix(sorted, item => classifyJobRegion(item), {
+    limit: 30,
+    targetIndiaRatio: 0.9,
+    allowGlobalFallbackWhenEmpty: true,
+  });
 }
 
 export async function naturalLanguageJobSearch(

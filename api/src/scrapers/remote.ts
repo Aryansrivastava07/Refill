@@ -15,4 +15,21 @@ export const remotive: Board = { key: 'remotive', source: 'REMOTIVE', complete: 
     company: j.company_name, role: j.title, applyUrl: j.url, sourceUrl: j.url, location: j.candidate_required_location, remote: true, skills: j.tags, compensation: j.salary ? "Salary " + j.salary : null, description: j.description,
   }));
 } };
+export const jobicyIndia: Board = { key: 'jobicy-india', source: 'MANUAL', complete: false, async load() {
+  const schema = z.object({ jobs: z.array(z.object({
+    url: z.string(), jobTitle: z.string(), companyName: z.string(), jobGeo: z.string().optional(),
+    jobLevel: z.string().optional(), jobExcerpt: z.string().optional(), jobDescription: z.string().optional(),
+    annualSalaryMin: z.union([z.string(), z.number()]).nullish(), annualSalaryMax: z.union([z.string(), z.number()]).nullish(),
+    salaryCurrency: z.string().nullish(),
+  })) });
+  const data = schema.parse(await json('https://jobicy.com/api/v2/remote-jobs?count=40&geo=india'));
+  return data.jobs.map(j => listing.parse({
+    company: j.companyName, role: j.jobTitle, applyUrl: j.url, sourceUrl: j.url,
+    location: j.jobGeo || 'India (Remote)', remote: true,
+    compensation: j.annualSalaryMin && j.annualSalaryMax ? `${j.salaryCurrency || 'USD'} ${j.annualSalaryMin}–${j.annualSalaryMax} / yr` : null,
+    description: j.jobDescription || j.jobExcerpt || '',
+    experienceText: j.jobLevel || null,
+    attribution: 'Jobicy',
+  }));
+} };
 

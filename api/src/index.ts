@@ -14,6 +14,8 @@ import { workspace } from './routes/workspace.js';
 import { handleTelegramUpdate, telegram } from './routes/telegram.js';
 import { extensionProfile } from './routes/integrations.js';
 import { prisma } from './lib/prisma.js';
+import { maybeRefreshStaleIndiaBoards } from './lib/discovery.js';
+import { classifyJobRegion, selectIndiaPreferredMix } from './lib/indiaPreference.js';
 import { jobDetails } from './lib/jobDetails.js';
 import { naturalLanguageJobSearch } from './lib/nlSearch.js';
 import { claimTelegramTransport, effectiveWebhookOrigin } from './lib/telegram.js';
@@ -57,9 +59,29 @@ export function createApp() {
   });
 
   app.get('/api/discovery', handle(async (req,res) => {
+    void maybeRefreshStaleIndiaBoards();
     const after = typeof req.query.after === 'string' ? req.query.after : '';
-    const jobs = await prisma.jobLead.findMany({ where: { ...(after ? {id: {gt: after}} : {}), ownerId: null, linkStatus: 'OPEN', OR: [{deadline: null},{deadline: {gt: new Date()}}] }, select: { rawSourceText: true, summary: true, experienceText: true, compensation: true, skills: true, experienceLevel: true, id: true, role: true, company: true, location: true, attribution: true, sourceType: true, sourceUrl: true, applyUrl: true }, orderBy: { id: 'asc' }, take: 100 });
-    res.json(jobs.map(jobDetails));
+    const jobs = await prisma.jobLead.findMany({
+      where: { ownerId: null, linkStatus: 'OPEN', OR: [{ deadline: null }, { deadline: { gt: new Date() } }] },
+      select: {
+        rawSourceText: true, summary: true, experienceText: true, compensation: true, skills: true, experienceLevel: true,
+        id: true, role: true, company: true, location: true, attribution: true, boardKey: true, sourceType: true, sourceUrl: true, applyUrl: true, eligibility: true,
+      },
+      orderBy: [{ scrapedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
+      take: 600,
+    });
+    const prioritized = selectIndiaPreferredMix(
+      jobs,
+      j => classifyJobRegion(j),
+      { limit: 600, targetIndiaRatio: env.INDIA_PREFERENCE_RATIO, allowGlobalFallbackWhenEmpty: true },
+    );
+    const afterIndex = after ? prioritized.findIndex(j => j.id === after) : -1;
+    const page = afterIndex >= 0
+      ? prioritized.slice(afterIndex + 1, afterIndex + 101)
+      : after
+        ? []
+        : prioritized.slice(0, 100);
+    res.json(page.map(jobDetails));
   }));
   app.post('/api/discovery/search', searchLimit, handle(async (req, res) => {
     const { query, forceWeb } = z.object({

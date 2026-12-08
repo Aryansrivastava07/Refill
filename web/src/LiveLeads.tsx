@@ -120,8 +120,8 @@ function Links({ job, expired = false }: { job: Listing & { ownerId?: string | n
 
 const exampleQueries = [
   'Remote React & TypeScript roles in India',
-  'Junior Python backend engineer',
-  'Remote product designer worldwide',
+  'Fresher software developer in Bengaluru',
+  'Junior Python backend engineer in India',
 ]
 
 export function PublicJobs({ personal }: { personal: boolean }) {
@@ -217,7 +217,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
   return <main className="workspace">
     <WorkspaceNav tab="discover" personal={personal}/>
     <div className="workspace-title">
-      <div><div className="eyebrow">Curated boards &amp; web crawl</div><h1>Open roles</h1><p>Describe the role you want in plain language—Refill checks open jobs first, then crawls the web.</p></div>
+      <div><div className="eyebrow">India-first boards &amp; web crawl</div><h1>Open roles</h1><p>Prioritizes latest India openings from Naukri, Indeed, Unstop, Internshala &amp; portals; checks open jobs first, then crawls live.</p></div>
     </div>
 
     <section className="panel nl-search-panel" aria-label="Natural language job search">

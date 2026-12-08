@@ -96,3 +96,53 @@ test('naturalLanguageJobSearch returns open_jobs without crawling when matches e
   assert.equal(fallback.results.length, 1);
   assert.equal(fallback.results[0].origin, 'web_crawl');
 });
+
+test('naturalLanguageJobSearch prioritizes 90% India over worldwide/foreign when location is unspecified', async () => {
+  const indiaJobs = Array.from({ length: 20 }, (_, i) => ({
+    ...openReactJob,
+    id: `in-${i}`,
+    company: `IndiaCo-${i}`,
+    location: 'Bengaluru, India',
+    eligibility: 'India',
+  }));
+  const globalJobs = Array.from({ length: 15 }, (_, i) => ({
+    ...openReactJob,
+    id: `gl-${i}`,
+    company: `GlobalCo-${i}`,
+    location: 'Worldwide',
+    eligibility: 'Worldwide',
+  }));
+  const usOnlyJob = {
+    ...openReactJob,
+    id: 'us-1',
+    company: 'SanFranCo',
+    location: 'San Francisco, CA',
+    workMode: 'ONSITE',
+    eligibility: 'USA only',
+  };
+
+  const mixed = await naturalLanguageJobSearch(
+    { query: 'React TypeScript engineer' },
+    {
+      loadOpenJobs: async () => [...globalJobs, usOnlyJob, ...indiaJobs],
+      crawlWeb: async () => ({ candidates: [], crawledSources: [] }),
+    },
+  );
+  assert.equal(mixed.source, 'open_jobs');
+  assert.ok(!mixed.results.some(r => r.id === 'us-1'));
+  const inCount = mixed.results.filter(r => r.location.includes('India')).length;
+  assert.ok(inCount / mixed.results.length >= 0.9, `expected >= 90% India ratio, got ${inCount}/${mixed.results.length}`);
+
+  const berlinSearch = await naturalLanguageJobSearch(
+    { query: 'React TypeScript engineer in Berlin' },
+    {
+      loadOpenJobs: async () => [
+        ...indiaJobs,
+        { ...openReactJob, id: 'de-1', company: 'BerlinCo', location: 'Berlin, Germany', workMode: 'HYBRID', eligibility: 'Germany' },
+      ],
+      crawlWeb: async () => ({ candidates: [], crawledSources: [] }),
+    },
+  );
+  assert.equal(berlinSearch.results.length, 1);
+  assert.equal(berlinSearch.results[0].id, 'de-1');
+});

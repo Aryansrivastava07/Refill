@@ -1,7 +1,8 @@
 name: Refill Scheduler
 on:
   schedule:
-    - cron: '30 17 * * *' # 23:00 IST
+    - cron: '30 17 * * *' # 23:00 IST (full nightly crawl)
+    - cron: '20 5,11,23 * * *' # Frequent 6h refresh for India job boards
     - cron: '30 3 * * *'  # 09:00 IST
     - cron: '0,15,45 * * * *'
     - cron: '30 0-2,4-16,18-23 * * *'
@@ -11,19 +12,19 @@ on:
         description: Job to run
         required: true
         type: choice
-        options: [nightly-crawl, morning-digest]
+        options: [nightly-crawl, fresh-crawl, morning-digest]
 permissions: {}
 jobs:
   trigger:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     concurrency:
-      group: refill-${{ inputs.job || (github.event.schedule == '30 17 * * *' && 'nightly-crawl' || 'morning-digest') }}
+      group: refill-${{ inputs.job || (github.event.schedule == '30 17 * * *' && 'nightly-crawl' || github.event.schedule == '20 5,11,23 * * *' && 'fresh-crawl' || 'morning-digest') }}
       cancel-in-progress: false
     env:
       API_BASE_URL: ${{ secrets.API_BASE_URL }}
       CRON_SECRET: ${{ secrets.CRON_SECRET }}
-      JOB: ${{ inputs.job || (github.event.schedule == '30 17 * * *' && 'nightly-crawl' || 'morning-digest') }}
+      JOB: ${{ inputs.job || (github.event.schedule == '30 17 * * *' && 'nightly-crawl' || github.event.schedule == '20 5,11,23 * * *' && 'fresh-crawl' || 'morning-digest') }}
     steps:
       - name: Validate secrets
         shell: bash
