@@ -61,6 +61,7 @@ const envSchema = z.object({
       return val.toLowerCase() === 'true' || val === '1';
     }),
   INSTAGRAM_SESSION_ID: z.string().optional().default(''),
+  KEEP_ALIVE_ENABLED: boolFlag(true),
 });
 
 export const env = envSchema.parse(process.env);

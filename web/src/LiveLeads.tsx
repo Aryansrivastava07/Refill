@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { BookmarkPlus, Check, Clipboard, Clock3, ExternalLink, Globe, Inbox, Loader2, Mail, MapPin, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react'
+import { BookmarkPlus, Check, Clipboard, Clock3, ExternalLink, Globe, Inbox, Loader2, Mail, MapPin, MessageSquareText, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react'
 import { CvBuilder } from './CvBuilder'
 import { Dialog } from './Dialog'
 import { JobFacts, MatchDetails, matchedSkillSet, normalizeSkillKey, type Facts } from './JobFacts'
@@ -16,6 +16,7 @@ type Listing = Facts & {
   sourceUrl: string | null
   applyUrl: string
   attribution: string | null
+  sharedContent?: string | null
   workMode?: string
   experienceLevel?: string
 }
@@ -80,11 +81,40 @@ function CompanyMonogram({ company }: { company: string }) {
   return <span aria-hidden="true" className="company">{(company || '?').slice(0, 1).toUpperCase()}</span>
 }
 
-function Links({ job, expired = false }: { job: Listing, expired?: boolean }) {
-  if (!job.sourceUrl && (!job.applyUrl || expired)) return null
+function isSocialPostHref(url?: string | null): boolean {
+  if (!url) return false
+  try {
+    const u = new URL(url)
+    const host = u.hostname.toLowerCase().replace(/^www\./, '')
+    if (['instagram.com', 'instagr.am', 'l.instagram.com', 't.me', 'telegram.me', 'x.com', 'twitter.com', 'facebook.com', 'fb.com', 'm.facebook.com', 'fb.watch', 'tiktok.com', 'youtube.com', 'youtu.be', 'reddit.com', 'threads.net', 'threads.com'].some(d => host === d || host.endsWith('.' + d))) {
+      return true
+    }
+    if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
+      return !/(?:^|\/)jobs(?:\/|$)/i.test(u.pathname)
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+function realApplyUrl(job: Listing, expired = false): string {
+  if (expired || !job.applyUrl) return ''
+  if (isSocialPostHref(job.applyUrl)) return ''
+  return job.applyUrl
+}
+
+function isForwardedLead(job: Listing & { ownerId?: string | null }): boolean {
+  return ['TELEGRAM_POST', 'INSTAGRAM_REEL', 'LINKEDIN_URL'].includes(job.sourceType) || (Boolean(job.ownerId) && !job.attribution)
+}
+
+function Links({ job, expired = false }: { job: Listing & { ownerId?: string | null }, expired?: boolean }) {
+  const applyUrl = realApplyUrl(job, expired)
+  const shared = isForwardedLead(job) || isSocialPostHref(job.sourceUrl)
+  if (!job.sourceUrl && !applyUrl) return null
   return <div className="actions">
-    {job.applyUrl && !expired && <a className="button primary" href={job.applyUrl} target="_blank" rel="noreferrer"><ExternalLink/>Apply on portal</a>}
-    {job.sourceUrl && <a className="button" href={job.sourceUrl} target="_blank" rel="noreferrer">{job.attribution ? 'Source · ' + job.attribution : 'View source'}</a>}
+    {applyUrl && <a className="button primary" href={applyUrl} target="_blank" rel="noreferrer"><ExternalLink/>Apply on portal</a>}
+    {job.sourceUrl && <a className="button" href={job.sourceUrl} target="_blank" rel="noreferrer"><ExternalLink/>{shared ? 'Shared post' : job.attribution ? 'Source · ' + job.attribution : 'View source'}</a>}
   </div>
 }
 
@@ -385,6 +415,12 @@ function LeadDetailView({
     </div>
     <Links job={j} expired={isExpired}/>
     <JobFacts {...j} candidateSkills={candidateSkills} matchReason={lead.matchReason}/>
+    {j.sharedContent && (isForwardedLead(j) || j.sharedContent !== j.summary) && (
+      <section className="shared-content-box" aria-label="Shared content">
+        <h3>Shared content</h3>
+        <p>{j.sharedContent}</p>
+      </section>
+    )}
     <MatchDetails score={lead.matchScore} reason={lead.matchReason}/>
     {j.eligibility && j.eligibility !== j.location && <p className="meta"><strong>Eligibility:</strong> {j.eligibility}</p>}
     {lead.coldEmailBody && <OutreachBox lead={lead} copy={onCopy}/>}
@@ -571,6 +607,9 @@ export function LiveLeads({
           j.compensation || '',
         ].filter(Boolean).join(' · ')
         const unindexed = needsReindex(j)
+        const cardApplyUrl = realApplyUrl(j, isExpired)
+        const forwarded = isForwardedLead(j)
+        const hasSharedPostLink = Boolean(j.sourceUrl) && (forwarded || isSocialPostHref(j.sourceUrl))
         return <article key={j.id} className="panel lead-card">
           <div className="lead-card-head">
             <CompanyMonogram company={j.company}/>
@@ -598,7 +637,12 @@ export function LiveLeads({
             <div className="lead-card-group">
               <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
               <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey} compact/>
-              {j.applyUrl && !isExpired && <a className="button btn-compact" href={j.applyUrl} target="_blank" rel="noreferrer" aria-label={`Apply to ${j.role} at ${j.company}`}><ExternalLink/>Apply</a>}
+              {hasSharedPostLink && j.sourceUrl
+                ? <a className="button btn-compact" href={j.sourceUrl} target="_blank" rel="noreferrer" aria-label={`View shared post for ${j.role} at ${j.company}`}><ExternalLink/>Shared post</a>
+                : forwarded && j.sharedContent
+                  ? <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)} aria-label={`View shared content for ${j.role} at ${j.company}`}><MessageSquareText/>Shared content</button>
+                  : null}
+              {cardApplyUrl && <a className="button btn-compact" href={cardApplyUrl} target="_blank" rel="noreferrer" aria-label={`Apply to ${j.role} at ${j.company}`}><ExternalLink/>Apply</a>}
             </div>
             {unindexed && replace && hasKey
               ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => reextract(j.id)}>{busy === j.id ? <Loader2 className="spin"/> : <RefreshCw/>}{busy === j.id ? 'Re-indexing…' : 'Re-index'}</button>

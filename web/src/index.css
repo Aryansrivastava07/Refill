@@ -44,9 +44,12 @@
 .compact-skills li.skill-more { background: var(--bg); color: var(--sub); border: 1px solid var(--line); }
 .lead-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: .9rem; line-height: 1.5; margin: 0; }
 
-.lead-card-actions { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: auto; padding-top: .75rem; border-top: 1px solid var(--line); }
-.lead-card-group { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.lead-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-top: auto; padding-top: .75rem; border-top: 1px solid var(--line); }
+.lead-card-group { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; min-width: 0; }
 .btn-compact, .lead-card-actions button, .lead-card-actions .button { min-height: 34px; padding: .35rem .7rem; font-size: .83rem; white-space: nowrap; flex-shrink: 0; }
+.shared-content-box { margin-top: 1rem; padding: .85rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.shared-content-box h3 { font-size: .88rem; margin: 0 0 .35rem; color: var(--sub); text-transform: uppercase; letter-spacing: .04em; }
+.shared-content-box p { margin: 0; font-size: .9rem; line-height: 1.5; white-space: pre-wrap; max-height: 14rem; overflow-y: auto; }
 
 .detail-footer, .modal-footer-split { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .detail-footer .actions, .modal-footer-split .actions { flex-wrap: nowrap; }

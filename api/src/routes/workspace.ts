@@ -1,5 +1,6 @@
 import express, { Router } from 'express';
-import { captureLead, captureSchema, expandSourceContent, extractLeadFromContent, userKey } from '../lib/capture.js';
+import { captureLead, captureSchema, expandSourceContent, extractLeadFromContent, resolveApplyUrl, userKey } from '../lib/capture.js';
+import { isSharedPostUrl } from '../lib/publicPost.js';
 import { aiRankJobs } from '../lib/aiMatching.js';
 import { jobDetails } from '../lib/jobDetails.js';
 import { leadKey } from '../lib/leadKey.js';
@@ -370,12 +371,30 @@ workspace.post('/leads/:id/reextract', aiLimit, express.json({ limit: '100kb' })
     ...expanded,
   });
   const sourceText = expanded.sourceText || existing.rawSourceText || null;
+  const nextCompany = parsed.company || existing.company;
+  const nextRole = parsed.role || existing.role;
+  const nextLocation = parsed.location || existing.location;
+  const isBoardListing = ['GREENHOUSE', 'LEVER', 'ASHBY', 'HIMALAYAS', 'REMOTIVE'].includes(existing.sourceType);
+  const cleanExistingApply =
+    existing.applyUrl && !isSharedPostUrl(existing.applyUrl, isBoardListing ? null : existing.sourceUrl)
+      ? existing.applyUrl
+      : '';
+  const resolvedApplyUrl = await resolveApplyUrl({
+    key,
+    company: nextCompany,
+    role: nextRole,
+    location: nextLocation,
+    sourceUrl: existing.sourceUrl,
+    sourceText,
+    extractedApplyUrl: parsed.applyUrl || cleanExistingApply,
+  });
+
   const updatedLead = await prisma.jobLead.update({
     where: { id: existing.id },
     data: {
-      company: parsed.company || existing.company,
-      role: parsed.role || existing.role,
-      location: parsed.location || existing.location,
+      company: nextCompany,
+      role: nextRole,
+      location: nextLocation,
       workMode: parsed.workMode !== 'UNKNOWN' ? parsed.workMode : existing.workMode,
       experienceLevel: parsed.experienceLevel !== 'UNKNOWN' ? parsed.experienceLevel : existing.experienceLevel,
       summary: parsed.summary || existing.summary,
@@ -384,7 +403,7 @@ workspace.post('/leads/:id/reextract', aiLimit, express.json({ limit: '100kb' })
       eligibility: parsed.eligibility || existing.eligibility,
       deadline: parsed.deadline && !Number.isNaN(Date.parse(parsed.deadline)) ? new Date(parsed.deadline) : existing.deadline,
       recruiterEmail: parsed.recruiterEmail || existing.recruiterEmail,
-      applyUrl: parsed.applyUrl || existing.applyUrl,
+      applyUrl: resolvedApplyUrl,
       skills: parsed.skills.length ? parsed.skills : existing.skills,
       rawSourceText: sourceText,
     },

@@ -7,10 +7,129 @@ import { prisma } from './prisma.js';
 import { decryptSecret } from './crypto.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { extract, extractFromUrl, leadSchema, webUrl } from './gemini.js';
-import { fallbackLeadFromSource, fetchPublicPostContent } from './publicPost.js';
+import {
+  type ApplySearchCandidate,
+  fallbackLeadFromSource,
+  fetchPublicPostContent,
+  isKnownJobPortalUrl,
+  isSharedPostUrl,
+  pickBestExternalApplyUrl,
+  searchApplyUrlCandidates,
+} from './publicPost.js';
 import { fileSchema, mediaPart, type Part } from './uploads.js';
 
-export const leadExtractTask = 'Extract one hiring opportunity. For unrelated content or missing company or role, leave the missing required fields empty. Summarize the responsibilities in one or two sentences. Copy stated experience requirements and compensation including currency, period and whether it is base pay or CTC. Leave missing fields empty. Include an apply URL only when present.';
+export const leadExtractTask = 'Extract one hiring opportunity. For unrelated content or missing company or role, leave the missing required fields empty. Summarize the responsibilities in one or two sentences. Copy stated experience requirements and compensation including currency, period and whether it is base pay or CTC. Leave missing fields empty. Set applyUrl ONLY to an actual job application portal, company career page, ATS listing, or application form URL found in the content—NEVER put the Instagram Reel, Telegram, X, or LinkedIn feed/post URL itself into applyUrl.';
+
+const placeholderCompanies = new Set(['instagram reel', 'forwarded clip', 'saved lead', 'instagram.com', 't.me', 'linkedin.com', 'x.com', 'twitter.com']);
+const placeholderRoles = new Set(['saved hiring reel', 'forwarded hiring clip', 'saved hiring post']);
+
+function isPlaceholderIdentity(company: string, role: string): boolean {
+  const c = company.trim().toLowerCase();
+  const r = role.trim().toLowerCase();
+  return !c || !r || placeholderCompanies.has(c) || placeholderRoles.has(r);
+}
+
+const applyUrlPickSchema = z.object({
+  applyUrl: z.string().trim().max(2048),
+  reason: z.string().trim().max(300).optional(),
+});
+
+async function findMatchingOpenApplyUrl(company: string, role: string, sourceUrl?: string | null): Promise<string> {
+  try {
+    const cleanCompany = company.trim();
+    const roleWords = role.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').split(/\s+/).filter(w => w.length >= 3).slice(0, 4);
+    const openLeads = await prisma.jobLead.findMany({
+      where: {
+        ownerId: null,
+        linkStatus: 'OPEN',
+        company: { contains: cleanCompany, mode: 'insensitive' },
+      },
+      select: { company: true, role: true, applyUrl: true },
+      take: 15,
+    });
+    for (const candidate of openLeads) {
+      if (!candidate.applyUrl || isSharedPostUrl(candidate.applyUrl, sourceUrl)) continue;
+      const candRole = candidate.role.toLowerCase();
+      const matchedTokens = roleWords.filter(w => candRole.includes(w)).length;
+      if (roleWords.length <= 1 ? matchedTokens === 1 : matchedTokens >= Math.min(2, roleWords.length)) {
+        return candidate.applyUrl;
+      }
+    }
+  } catch {
+    /* Optional DB lookup may be unavailable in isolated tests */
+  }
+  return '';
+}
+
+export async function resolveApplyUrl(params: {
+  key?: string;
+  company: string;
+  role: string;
+  location?: string;
+  sourceUrl?: string | null;
+  sourceText?: string | null;
+  extractedApplyUrl?: string | null;
+  searchCandidates?: (company: string, role: string, location?: string) => Promise<ApplySearchCandidate[]>;
+  findOpenMatch?: (company: string, role: string, sourceUrl?: string | null) => Promise<string>;
+}): Promise<string> {
+  const { key, company, role, location, sourceUrl, sourceText, extractedApplyUrl } = params;
+
+  const direct = (extractedApplyUrl || '').trim();
+  if (direct && webUrl.safeParse(direct).success && !isSharedPostUrl(direct, sourceUrl)) {
+    return direct;
+  }
+
+  const fromText = pickBestExternalApplyUrl(sourceText, sourceUrl);
+  if (fromText && webUrl.safeParse(fromText).success && !isSharedPostUrl(fromText, sourceUrl)) {
+    return fromText;
+  }
+
+  if (isPlaceholderIdentity(company, role)) return '';
+
+  const openMatch = await (params.findOpenMatch || findMatchingOpenApplyUrl)(company, role, sourceUrl);
+  if (openMatch && webUrl.safeParse(openMatch).success && !isSharedPostUrl(openMatch, sourceUrl)) {
+    return openMatch;
+  }
+
+  const candidates = await (params.searchCandidates || searchApplyUrlCandidates)(company, role, location);
+  const validCandidates = candidates.filter(c => webUrl.safeParse(c.url).success && !isSharedPostUrl(c.url, sourceUrl));
+  if (!validCandidates.length) return '';
+
+  if (key) {
+    try {
+      const picked = await extract(
+        key,
+        [
+          'Select the single best real job application URL, ATS listing, or official company career page from candidates matching this company and role.',
+          'Prefer direct ATS or job portal URLs (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, LinkedIn Jobs, or official company career pages) over generic blog posts.',
+          'Return "" for applyUrl if none of the candidates clearly matches this company and role. NEVER return an Instagram, Telegram, or LinkedIn feed/post URL, and NEVER invent a URL not in candidates.',
+        ].join(' '),
+        [{ text: JSON.stringify({ company, role, location: location || '', candidates: validCandidates }) }],
+        applyUrlPickSchema,
+      );
+      const chosen = (picked.applyUrl || '').trim();
+      if (!chosen) return '';
+      const stripSlash = (u: string) => u.replace(/\/+$/, '');
+      const matchedCandidate = validCandidates.find(c => stripSlash(c.url) === stripSlash(chosen));
+      if (matchedCandidate && !isSharedPostUrl(matchedCandidate.url, sourceUrl)) {
+        return matchedCandidate.url;
+      }
+      return '';
+    } catch {
+      /* Fall back to strict heuristic below if Gemini verification fails */
+    }
+  }
+
+  const slug = company.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (slug.length >= 3) {
+    const strict = validCandidates.find(c => {
+      const hay = (c.url + ' ' + c.title).toLowerCase().replace(/[^a-z0-9]+/g, '');
+      return hay.includes(slug) && isKnownJobPortalUrl(c.url);
+    });
+    if (strict) return strict.url;
+  }
+  return '';
+}
 
 export async function expandSourceContent(url?: string, initialText?: string, file?: z.infer<typeof fileSchema>) {
   let sourceText = initialText;
@@ -124,10 +243,23 @@ export async function captureLead(
   }
 
   const fallback = fallbackLeadFromSource(sourceText, input.url, Boolean(input.file));
+  const mergedCompany = parsed?.company || fallback.company;
+  const mergedRole = parsed?.role || fallback.role;
+  const mergedLocation = parsed?.location || fallback.location;
+  const resolvedApplyUrl = await resolveApplyUrl({
+    key,
+    company: mergedCompany,
+    role: mergedRole,
+    location: mergedLocation,
+    sourceUrl: input.url ?? null,
+    sourceText: sourceText ?? null,
+    extractedApplyUrl: parsed?.applyUrl || fallback.applyUrl,
+  });
+
   const finalLead = {
-    company: parsed?.company || fallback.company,
-    role: parsed?.role || fallback.role,
-    location: parsed?.location || fallback.location,
+    company: mergedCompany,
+    role: mergedRole,
+    location: mergedLocation,
     workMode: parsed?.workMode && parsed.workMode !== 'UNKNOWN' ? parsed.workMode : fallback.workMode,
     experienceLevel: parsed?.experienceLevel && parsed.experienceLevel !== 'UNKNOWN' ? parsed.experienceLevel : fallback.experienceLevel,
     summary: parsed?.summary || fallback.summary,
@@ -136,7 +268,7 @@ export async function captureLead(
     eligibility: parsed?.eligibility || fallback.eligibility,
     deadline: parsed?.deadline || fallback.deadline,
     recruiterEmail: parsed?.recruiterEmail || fallback.recruiterEmail,
-    applyUrl: parsed?.applyUrl || fallback.applyUrl,
+    applyUrl: resolvedApplyUrl,
     skills: parsed?.skills?.length ? parsed.skills : fallback.skills,
   };
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { eligibleQueueItems, minimumMatch, morningSelection } from '../dist/lib/morningQueue.js';
+import { keepAliveTarget } from '../dist/index.js';
 import { effectiveWebhookOrigin, effectiveWebhookSecret, isTelegramPollingEnabled } from '../dist/lib/telegram.js';
 
 test('morning selection keeps six curated matches and every capture in rank order', () => {
@@ -50,5 +51,23 @@ test('telegram webhook origin and deterministic secret fall back cleanly to REND
       TELEGRAM_POLLING: false,
     }),
     false,
+  );
+  assert.equal(
+    keepAliveTarget({
+      NODE_ENV: 'production',
+      KEEP_ALIVE_ENABLED: true,
+      TELEGRAM_WEBHOOK_URL: '',
+      RENDER_EXTERNAL_URL: 'https://refill.onrender.com/',
+    }),
+    'https://refill.onrender.com/healthz',
+  );
+  assert.equal(
+    keepAliveTarget({
+      NODE_ENV: 'development',
+      KEEP_ALIVE_ENABLED: true,
+      TELEGRAM_WEBHOOK_URL: 'https://refill.onrender.com',
+      RENDER_EXTERNAL_URL: '',
+    }),
+    null,
   );
 });

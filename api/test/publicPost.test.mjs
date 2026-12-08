@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canonicalizePublicPostUrl, extractPostMediaFromHtml, extractPostTextFromHtml, fallbackLeadFromSource, fetchPublicPostContent, isSafePublicUrl } from '../dist/lib/publicPost.js';
+import {
+  canonicalizePublicPostUrl,
+  extractPostMediaFromHtml,
+  extractPostTextFromHtml,
+  fallbackLeadFromSource,
+  fetchPublicPostContent,
+  isSafePublicUrl,
+  isSharedPostUrl,
+  parseDuckDuckGoResults,
+  pickBestExternalApplyUrl,
+} from '../dist/lib/publicPost.js';
+import { resolveApplyUrl } from '../dist/lib/capture.js';
+import { jobDetails } from '../dist/lib/jobDetails.js';
 import { extract, extractFromUrl, leadSchema, readPublicPost } from '../dist/lib/gemini.js';
 
 test('isSafePublicUrl blocks private, loopback, metadata, and credentialed URLs', async () => {
@@ -64,7 +76,10 @@ test('fallbackLeadFromSource extracts company, role, skills, email, and apply li
 
   const bareReel = fallbackLeadFromSource('', 'https://www.instagram.com/reel/XYZ/');
   assert.equal(bareReel.company, 'Instagram Reel');
-  assert.equal(bareReel.applyUrl, 'https://www.instagram.com/reel/XYZ/');
+  assert.equal(bareReel.applyUrl, '');
+
+  const directAts = fallbackLeadFromSource('', 'https://boards.greenhouse.io/acme/jobs/123');
+  assert.equal(directAts.applyUrl, 'https://boards.greenhouse.io/acme/jobs/123');
 });
 
 test('extract normalizes nullable fields, informal placeholders, and partial leads', async t => {
@@ -276,4 +291,93 @@ test('fetchPublicPostContent integrates yt-dlp captions/video and external l.ins
   assert.match(out.text, /PayCo is hiring/);
   assert.match(out.text, /Senior React Engineer - PayCo/);
   assert.match(out.text, /18-24 LPA/);
+});
+
+test('isSharedPostUrl, pickBestExternalApplyUrl, and parseDuckDuckGoResults separate shared posts from real apply portals', () => {
+  assert.equal(isSharedPostUrl('https://www.instagram.com/reel/ABC123/?igsh=1', 'https://www.instagram.com/reel/ABC123/'), true);
+  assert.equal(isSharedPostUrl('https://www.linkedin.com/posts/alice_hiring-123', 'https://www.linkedin.com/posts/alice_hiring-123'), true);
+  assert.equal(isSharedPostUrl('https://t.me/techjobs/99', 'https://t.me/techjobs/99'), true);
+  assert.equal(isSharedPostUrl('https://www.linkedin.com/jobs/view/98765', 'https://www.instagram.com/reel/ABC123/'), false);
+  assert.equal(isSharedPostUrl('https://boards.greenhouse.io/razorpay/jobs/42', 'https://www.instagram.com/reel/ABC123/'), false);
+
+  const picked = pickBestExternalApplyUrl(
+    'Post at https://www.instagram.com/reel/ABC123/ and bio https://linktr.ee/razorpay\nLinks on page:\n- Frontend Engineer: https://boards.greenhouse.io/razorpay/jobs/42',
+    'https://www.instagram.com/reel/ABC123/',
+  );
+  assert.equal(picked, 'https://boards.greenhouse.io/razorpay/jobs/42');
+
+  const ddgHtml = `
+    <div class="result results_links results_links_deep web-result">
+      <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.instagram.com%2Freel%2FXYZ%2F">IG Reel</a>
+      <a class="result__snippet">Watch on Instagram</a>
+    </div>
+    <div class="result results_links results_links_deep web-result">
+      <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fjobs.lever.co%2Frazorpay%2Fabc">Razorpay - Frontend Engineer</a>
+      <a class="result__snippet">Apply now at Razorpay careers.</a>
+    </div>
+  `;
+  const ddgParsed = parseDuckDuckGoResults(ddgHtml);
+  assert.equal(ddgParsed.length, 1);
+  assert.equal(ddgParsed[0].url, 'https://jobs.lever.co/razorpay/abc');
+  assert.equal(ddgParsed[0].title, 'Razorpay - Frontend Engineer');
+});
+
+test('resolveApplyUrl drops shared post applyUrl and uses AI to map real application portal links', async t => {
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const bodyText = String((init && typeof init === 'object' && 'body' in init && init.body) || '');
+    const pick = bodyText.includes('jobs.lever.co/razorpay/fe') ? 'https://jobs.lever.co/razorpay/fe' : '';
+    return Response.json({
+      candidates: [{
+        finishReason: 'STOP',
+        content: {
+          parts: [{
+            text: JSON.stringify({ applyUrl: pick, reason: pick ? 'Official Lever job posting' : 'No matching posting' }),
+          }],
+        },
+      }],
+    });
+  });
+
+  const resolved = await resolveApplyUrl({
+    key: 'dummy-key',
+    company: 'Razorpay',
+    role: 'Frontend Engineer',
+    location: 'Bengaluru',
+    sourceUrl: 'https://www.instagram.com/reel/DgpmaiaSEXn/',
+    sourceText: 'Razorpay is hiring Frontend Engineer in Bengaluru. Comment LINK for details.',
+    extractedApplyUrl: 'https://www.instagram.com/reel/DgpmaiaSEXn/',
+    findOpenMatch: async () => '',
+    searchCandidates: async () => [
+      { url: 'https://razorpay.com/blog/company-news', title: 'Razorpay Blog', snippet: 'Product updates' },
+      { url: 'https://jobs.lever.co/razorpay/fe', title: 'Frontend Engineer - Razorpay', snippet: 'Apply now' },
+    ],
+  });
+  assert.equal(resolved, 'https://jobs.lever.co/razorpay/fe');
+
+  const unresolved = await resolveApplyUrl({
+    key: 'dummy-key',
+    company: 'UnknownStartup',
+    role: 'Developer',
+    sourceUrl: 'https://www.instagram.com/reel/NOPE/',
+    extractedApplyUrl: 'https://www.instagram.com/reel/NOPE/',
+    findOpenMatch: async () => '',
+    searchCandidates: async () => [
+      { url: 'https://example.com/random-news', title: 'Unrelated News', snippet: 'Nothing relevant' },
+    ],
+  });
+  assert.equal(unresolved, '');
+
+  const cleaned = jobDetails({
+    rawSourceText: 'Razorpay hiring clip transcript and caption.',
+    summary: null,
+    compensation: null,
+    experienceText: null,
+    experienceLevel: 'MID',
+    skills: ['React'],
+    sourceType: 'INSTAGRAM_REEL',
+    sourceUrl: 'https://www.instagram.com/reel/DgpmaiaSEXn/',
+    applyUrl: 'https://www.instagram.com/reel/DgpmaiaSEXn/',
+  });
+  assert.equal(cleaned.applyUrl, '');
+  assert.equal(cleaned.sharedContent, 'Razorpay hiring clip transcript and caption.');
 });

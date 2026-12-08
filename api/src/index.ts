@@ -16,7 +16,7 @@ import { extensionProfile } from './routes/integrations.js';
 import { prisma } from './lib/prisma.js';
 import { jobDetails } from './lib/jobDetails.js';
 import { naturalLanguageJobSearch } from './lib/nlSearch.js';
-import { claimTelegramTransport } from './lib/telegram.js';
+import { claimTelegramTransport, effectiveWebhookOrigin } from './lib/telegram.js';
 import { handle } from './middleware/errorHandler.js';
 export function createApp() {
   const app = express();
@@ -83,9 +83,29 @@ export function createApp() {
   return app;
 }
 
+export function keepAliveTarget(cfg: Pick<typeof env, 'NODE_ENV' | 'KEEP_ALIVE_ENABLED' | 'TELEGRAM_WEBHOOK_URL' | 'RENDER_EXTERNAL_URL'> = env): string | null {
+  if (cfg.NODE_ENV !== 'production' || !cfg.KEEP_ALIVE_ENABLED) return null;
+  const origin = effectiveWebhookOrigin(cfg);
+  return origin ? origin + '/healthz' : null;
+}
+
+function startKeepAlive(intervalMs = 14 * 60 * 1000) {
+  const url = keepAliveTarget();
+  if (!url) return null;
+  console.log('[keepalive] Self-ping active every 14m ->', url);
+  const timer = setInterval(() => {
+    void fetch(url, { method: 'GET', signal: AbortSignal.timeout(10000) })
+      .then(res => res.body?.cancel())
+      .catch(err => console.warn('[keepalive]', err instanceof Error ? err.message : 'ping failed'));
+  }, intervalMs);
+  timer.unref();
+  return timer;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   createApp().listen(env.PORT, '0.0.0.0', () => {
     console.log('Refill API listening on port ' + env.PORT);
     void claimTelegramTransport(handleTelegramUpdate);
+    startKeepAlive();
   });
 }

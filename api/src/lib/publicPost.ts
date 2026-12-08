@@ -561,24 +561,167 @@ async function fetchPublicMediaPart(mediaUrl: string, kind: 'video' | 'image'): 
   }
 }
 
-function unwrapExternalRedirect(rawUrl: string): string {
+const socialOnlyHosts = [
+  'instagram.com', 'instagr.am', 'l.instagram.com', 'cdninstagram.com',
+  't.me', 'telegram.me', 'telegram.dog',
+  'x.com', 'twitter.com',
+  'facebook.com', 'fb.com', 'fb.watch',
+  'tiktok.com', 'youtube.com', 'youtu.be', 'reddit.com', 'threads.net', 'threads.com',
+];
+
+const knownJobPortalHosts = [
+  'greenhouse.io', 'lever.co', 'ashbyhq.com', 'myworkdayjobs.com', 'smartrecruiters.com',
+  'workable.com', 'breezy.hr', 'recruitee.com', 'icims.com', 'bamboohr.com', 'jobvite.com',
+  'wellfound.com', 'angel.co', 'naukri.com', 'internshala.com', 'unstop.com', 'instahyre.com',
+  'cutshort.io', 'foundit.in', 'indeed.com', 'glassdoor.com', 'himalayas.app', 'remotive.com',
+  'forms.gle', 'typeform.com', 'tally.so', 'airtable.com', 'ycombinator.com',
+];
+
+const bioAggregatorHosts = ['linktr.ee', 'bio.link', 'beacons.ai', 'taplink.cc', 'bento.me', 'linkin.bio'];
+const nonApplyAssetOrPolicyHosts = ['cdninstagram.com', 'fbcdn.net', 'w3.org', 'schema.org', 'policies.google.com', 'support.google.com', 'static.licdn.com', 'duckduckgo.com'];
+
+function hostMatchesDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith('.' + domain);
+}
+
+export function unwrapExternalRedirect(rawUrl: string): string {
   if (!URL.canParse(rawUrl)) return '';
   const u = new URL(rawUrl);
-  if (u.hostname.toLowerCase().endsWith('l.instagram.com')) {
+  const host = u.hostname.toLowerCase();
+  if (
+    hostMatchesDomain(host, 'l.instagram.com') ||
+    hostMatchesDomain(host, 'l.facebook.com') ||
+    hostMatchesDomain(host, 'lm.facebook.com')
+  ) {
     const target = u.searchParams.get('u');
+    if (target && URL.canParse(target)) return unwrapExternalRedirect(new URL(target).href);
+  }
+  if (hostMatchesDomain(host, 'duckduckgo.com')) {
+    const target = u.searchParams.get('uddg');
+    if (target && URL.canParse(target)) return new URL(target).href;
+  }
+  if (hostMatchesDomain(host, 'youtube.com')) {
+    const target = u.searchParams.get('q');
     if (target && URL.canParse(target)) return new URL(target).href;
   }
   return u.href;
+}
+
+export function isSocialPostUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || !URL.canParse(rawUrl)) return false;
+  const u = new URL(rawUrl);
+  if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  if (socialOnlyHosts.some(d => hostMatchesDomain(host, d))) return true;
+  if (hostMatchesDomain(host, 'linkedin.com')) {
+    return !/(?:^|\/)jobs(?:\/|$)/i.test(u.pathname);
+  }
+  return false;
+}
+
+export function isKnownJobPortalUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || !URL.canParse(rawUrl) || isSocialPostUrl(rawUrl)) return false;
+  const u = new URL(rawUrl);
+  if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  if (hostMatchesDomain(host, 'docs.google.com') && /\/forms\//i.test(u.pathname)) return true;
+  if (hostMatchesDomain(host, 'linkedin.com') && /(?:^|\/)jobs(?:\/|$)/i.test(u.pathname)) return true;
+  if (knownJobPortalHosts.some(d => hostMatchesDomain(host, d))) return true;
+  return /\/(?:careers?|jobs?|apply|hiring|openings?|internships?|positions?|requisitions?|join(?:-us)?)\b/i.test(u.pathname);
+}
+
+function normalizeComparableUrl(rawUrl: string): string {
+  const canonical = canonicalizePublicPostUrl(rawUrl);
+  if (!URL.canParse(canonical)) return rawUrl.trim().toLowerCase();
+  const u = new URL(canonical);
+  for (const key of [...u.searchParams.keys()]) {
+    if (/^(?:utm_|igsh|igshid|fbclid|si|ref|trk|rcm)/i.test(key)) u.searchParams.delete(key);
+  }
+  const path = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, '') : u.pathname;
+  return `${u.protocol}//${u.hostname.toLowerCase()}${path}${u.search}`.toLowerCase();
+}
+
+export function isSharedPostUrl(candidateUrl?: string | null, sourceUrl?: string | null): boolean {
+  if (!candidateUrl || !URL.canParse(candidateUrl)) return false;
+  const u = new URL(candidateUrl);
+  if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return false;
+  if (isSocialPostUrl(candidateUrl)) return true;
+  if (sourceUrl && URL.canParse(sourceUrl) && normalizeComparableUrl(candidateUrl) === normalizeComparableUrl(sourceUrl)) {
+    return !isKnownJobPortalUrl(candidateUrl);
+  }
+  return false;
+}
+
+function isSkippableCandidateUrl(rawUrl: string): boolean {
+  if (!URL.canParse(rawUrl)) return true;
+  const u = new URL(rawUrl);
+  if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return true;
+  const host = u.hostname.toLowerCase();
+  if (nonApplyAssetOrPolicyHosts.some(d => hostMatchesDomain(host, d))) return true;
+  if (/\.(?:png|jpe?g|webp|gif|svg|ico|mp4|mov|webm|m4a|mp3|css|js)(?:$|\?)/i.test(u.pathname)) return true;
+  if (/^\/(?:privacy|terms|legal|cookies?|help|support)(?:\/|$)/i.test(u.pathname)) return true;
+  return false;
+}
+
+export function pickBestExternalApplyUrl(text?: string | null, sourceUrl?: string | null): string {
+  if (!text) return '';
+  const urlRegex = /https?:\/\/[^\s<>)"'\]]+/gi;
+  let bestUrl = '';
+  let bestScore = -1;
+  let match: RegExpExecArray | null;
+  while ((match = urlRegex.exec(text)) !== null) {
+    const cleaned = unwrapExternalRedirect(match[0].replace(/[.,;:!?)\]"']+$/, ''));
+    if (!cleaned || isSkippableCandidateUrl(cleaned) || isSharedPostUrl(cleaned, sourceUrl)) continue;
+    const u = new URL(cleaned);
+    const host = u.hostname.toLowerCase();
+    let score = 0;
+    if (knownJobPortalHosts.some(d => hostMatchesDomain(host, d))) score += 60;
+    else if (hostMatchesDomain(host, 'docs.google.com') && /\/forms\//i.test(u.pathname)) score += 60;
+    else if (hostMatchesDomain(host, 'linkedin.com') && /(?:^|\/)jobs(?:\/|$)/i.test(u.pathname)) score += 60;
+
+    if (/\/(?:careers?|jobs?|apply|hiring|openings?|internships?|positions?|requisitions?|join(?:-us)?)\b/i.test(u.pathname)) {
+      score += 30;
+    }
+    if (bioAggregatorHosts.some(d => hostMatchesDomain(host, d))) score -= 25;
+
+    const before = text.slice(Math.max(0, match.index - 70), match.index);
+    if (/\b(?:apply|application|form|career|hiring|opening|portal|register|link)\b/i.test(before)) score += 20;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = cleaned;
+    }
+  }
+  return bestScore >= 0 ? bestUrl : '';
+}
+
+function extractAnchorLinks(html: string, baseUrl: string): Array<{ url: string; label: string }> {
+  const seen = new Set<string>();
+  const links: Array<{ url: string; label: string }> = [];
+  for (const m of html.matchAll(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const rawHref = (m[1] || m[2] || '').trim();
+    if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:') || rawHref.startsWith('mailto:')) continue;
+    let resolved = '';
+    try {
+      resolved = unwrapExternalRedirect(new URL(rawHref, baseUrl).href);
+    } catch {
+      continue;
+    }
+    if (!resolved || seen.has(resolved) || isSkippableCandidateUrl(resolved) || isSocialPostUrl(resolved)) continue;
+    seen.add(resolved);
+    const label = decodeHtml(m[3] || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    links.push({ url: resolved, label });
+    if (links.length >= 25) break;
+  }
+  return links;
 }
 
 async function crawlExternalCaptionUrls(captionText: string): Promise<string> {
   const matches = captionText.match(/https?:\/\/[^\s<>)"'\]]+/gi) || [];
   const externalUrls: string[] = [];
   for (const raw of matches) {
-    const cleaned = unwrapExternalRedirect(raw.replace(/[.,;:]+$/, ''));
-    if (!URL.canParse(cleaned)) continue;
-    const host = new URL(cleaned).hostname.toLowerCase();
-    if (/(?:^|\.)(?:instagram\.com|cdninstagram\.com|fbcdn\.net|facebook\.com|t\.me)$/i.test(host)) continue;
+    const cleaned = unwrapExternalRedirect(raw.replace(/[.,;:!?)\]"']+$/, ''));
+    if (!URL.canParse(cleaned) || isSocialPostUrl(cleaned) || isSkippableCandidateUrl(cleaned)) continue;
     if (!externalUrls.includes(cleaned)) externalUrls.push(cleaned);
     if (externalUrls.length >= 2) break;
   }
@@ -588,14 +731,92 @@ async function crawlExternalCaptionUrls(captionText: string): Promise<string> {
       const fetched = await fetchPageHtml(target, fetchUserAgents[2]);
       if (!fetched.html) continue;
       const bodyText = extractPostTextFromHtml(fetched.html, fetched.finalUrl);
-      if (bodyText && bodyText.length >= 25) {
-        snippets.push(`Linked page (${fetched.finalUrl}):\n${bodyText.slice(0, 1800)}`);
+      const anchorLinks = extractAnchorLinks(fetched.html, fetched.finalUrl)
+        .filter(l => !externalUrls.includes(l.url))
+        .slice(0, 12);
+      const anchorBlock = anchorLinks.length
+        ? 'Links on page:\n' + anchorLinks.map(l => `- ${l.label || 'Link'}: ${l.url}`).join('\n')
+        : '';
+      const combined = [bodyText.slice(0, 1800), anchorBlock].filter(Boolean).join('\n\n');
+      if (combined && combined.length >= 20) {
+        snippets.push(`Linked page (${fetched.finalUrl}):\n${combined}`);
       }
     } catch {
       /* Ignore unreachable external bio link */
     }
   }
   return snippets.join('\n\n');
+}
+
+export type ApplySearchCandidate = {
+  url: string;
+  title: string;
+  snippet: string;
+};
+
+export function parseDuckDuckGoResults(html: string, searchUrl = 'https://html.duckduckgo.com/html/'): ApplySearchCandidate[] {
+  const seen = new Set<string>();
+  const out: ApplySearchCandidate[] = [];
+  const blocks = html.split(/<div\b[^>]*class\s*=\s*["'][^"']*\b(?:results_links|web-result)\b/i).slice(1);
+  for (const block of blocks) {
+    const titleMatch = block.match(/<a\b[^>]*class\s*=\s*["'][^"']*\bresult__a\b[^"']*["'][^>]*href\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]*?)<\/a>/i);
+    if (!titleMatch) continue;
+    const rawHref = decodeHtml(titleMatch[1] || titleMatch[2] || '');
+    let resolved = '';
+    try {
+      resolved = unwrapExternalRedirect(new URL(rawHref, searchUrl).href);
+    } catch {
+      continue;
+    }
+    if (!resolved || !URL.canParse(resolved)) continue;
+    const parsed = new URL(resolved);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.local') || (isIP(host) && isPrivateIp(host))) continue;
+    if (isSocialPostUrl(resolved) || isSkippableCandidateUrl(resolved)) continue;
+    const normKey = normalizeComparableUrl(resolved);
+    if (seen.has(normKey)) continue;
+    seen.add(normKey);
+    const title = decodeHtml(titleMatch[3] || '').slice(0, 180);
+    const snippetMatch = block.match(/class\s*=\s*["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div|span)>/i);
+    const snippet = decodeHtml(snippetMatch?.[1] || '').slice(0, 280);
+    out.push({ url: resolved, title, snippet });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+export async function searchApplyUrlCandidates(company: string, role: string, location?: string): Promise<ApplySearchCandidate[]> {
+  const cleanCompany = company.replace(/\s+/g, ' ').trim();
+  const cleanRole = role.replace(/\s+/g, ' ').trim();
+  if (!cleanCompany || !cleanRole) return [];
+
+  const cleanLoc = location && !/^(?:unspecified|unknown|remote)$/i.test(location.trim()) ? location.trim() : '';
+  const queries = [
+    `"${cleanCompany}" "${cleanRole}" careers OR apply OR jobs`,
+    [cleanCompany, cleanRole, cleanLoc, 'apply'].filter(Boolean).join(' '),
+  ];
+
+  const seen = new Set<string>();
+  const out: ApplySearchCandidate[] = [];
+
+  for (const q of queries) {
+    if (out.length >= 6) break;
+    const searchUrl = 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q);
+    try {
+      const { html } = await fetchPageHtml(searchUrl, fetchUserAgents[2]);
+      if (!html) continue;
+      for (const item of parseDuckDuckGoResults(html, searchUrl)) {
+        const normKey = normalizeComparableUrl(item.url);
+        if (seen.has(normKey)) continue;
+        seen.add(normKey);
+        out.push(item);
+        if (out.length >= 8) break;
+      }
+    } catch {
+      /* DuckDuckGo search failed; leave candidate list with whatever was collected */
+    }
+  }
+  return out;
 }
 
 function needsMediaBackup(text: string): boolean {
@@ -765,15 +986,8 @@ export function fallbackLeadFromSource(sourceText?: string, sourceUrl?: string, 
 
   const email = clean.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] || '';
 
-  const allUrls = clean.match(/https?:\/\/[^\s<>)"']+/gi) || [];
-  const externalApply = allUrls.find(u => {
-    try {
-      const h = new URL(u).hostname.toLowerCase();
-      return !/(?:^|\.)instagram\.com$|^t\.me$/i.test(h);
-    } catch {
-      return false;
-    }
-  });
+  const externalApply = pickBestExternalApplyUrl(sourceText, sourceUrl);
+  const directApplyFromSource = sourceUrl && !isSharedPostUrl(sourceUrl, sourceUrl) ? sourceUrl : '';
 
   const skills = [...new Set(clean.match(skillScanRegex) || [])];
   const workMode: 'REMOTE' | 'HYBRID' | 'ONSITE' | 'UNKNOWN' =
@@ -809,7 +1023,7 @@ export function fallbackLeadFromSource(sourceText?: string, sourceUrl?: string, 
     eligibility: '',
     deadline: '',
     recruiterEmail: email,
-    applyUrl: externalApply || sourceUrl || '',
+    applyUrl: externalApply || directApplyFromSource,
     skills,
   };
 }
