@@ -1,5 +1,8 @@
 import express, { Router } from 'express';
+import { env } from '../config/env.js';
+import { answerApplicationQuestion } from '../lib/applyAssistant.js';
 import { captureLead, captureSchema, expandSourceContent, extractLeadFromContent, resolveApplyUrl, userKey } from '../lib/capture.js';
+import { classifyJobRegion, isExplicitForeignLocationQuery, selectIndiaPreferredMix } from '../lib/indiaPreference.js';
 import { isSharedPostUrl } from '../lib/publicPost.js';
 import { aiRankJobs } from '../lib/aiMatching.js';
 import { jobDetails } from '../lib/jobDetails.js';
@@ -191,7 +194,7 @@ workspace.post('/cv', aiLimit, express.json({ limit: '2kb' }), handle(async (req
   res.json(sanitizeCvResult(result));
 }));
 const leadSelect = {
-  status: true, matchScore: true, matchReason: true, coldEmailSubject: true, coldEmailBody: true, referralDmBody: true,
+  status: true, appliedAt: true, matchScore: true, matchReason: true, coldEmailSubject: true, coldEmailBody: true, referralDmBody: true,
   jobLead: { select: {
     ownerId: true, rawSourceText: true, summary: true, experienceText: true, compensation: true,
     id: true, company: true, role: true, location: true, sourceType: true, sourceUrl: true, applyUrl: true, skills: true,
@@ -202,6 +205,7 @@ workspace.get('/leads', handle(async (req, res) => {
   const userId = res.locals.user.id;
   const morning = req.query.view === 'morning';
   const social = req.query.view === 'social';
+  const applied = req.query.view === 'applied';
   await wakeSnoozed(userId);
   const where = morning
     ? eligibleQueueItems(userId, new Date())
@@ -216,24 +220,54 @@ workspace.get('/leads', handle(async (req, res) => {
             ],
           },
         }
-      : {
-          userId,
-          OR: [
-            { matchScore: { gte: minimumMatch } },
-            { jobLead: { ownerId: userId } },
-          ],
-        };
-  let rows = await prisma.queueItem.findMany({ where, select: leadSelect, orderBy: queueOrder });
+      : applied
+        ? { userId, status: 'APPLIED' as const }
+        : {
+            userId,
+            OR: [
+              { matchScore: { gte: minimumMatch } },
+              { jobLead: { ownerId: userId } },
+            ],
+          };
+  let rows = await prisma.queueItem.findMany({
+    where,
+    select: leadSelect,
+    orderBy: applied ? [{ appliedAt: 'desc' }, { updatedAt: 'desc' }] : queueOrder,
+  });
+  const profile = await prisma.candidateProfile.findUnique({ where: { userId }, select: { id: true, location: true } });
   const hasLegacyScore = rows.some(item => /\bSkills \d+\/40\b/.test(item.matchReason || ''));
-  if ((!rows.length && !social) || hasLegacyScore) {
-    const hasProfile = await prisma.candidateProfile.findUnique({ where: { userId }, select: { id: true } });
-    if (hasProfile) {
+  if ((!rows.length && !social && !applied) || hasLegacyScore) {
+    if (profile) {
       await syncUserQueue(userId, { skipAi: true });
-      rows = await prisma.queueItem.findMany({ where, select: leadSelect, orderBy: queueOrder });
+      rows = await prisma.queueItem.findMany({
+        where,
+        select: leadSelect,
+        orderBy: applied ? [{ appliedAt: 'desc' }, { updatedAt: 'desc' }] : queueOrder,
+      });
     }
   }
-  const selected = morning ? morningSelection(rows) : rows;
+
+  let curatedFiltered = rows;
+  if (!social && !applied) {
+    const foreignRequested = profile?.location ? isExplicitForeignLocationQuery([profile.location.toLowerCase()]) : false;
+    if (!foreignRequested) {
+      const owned = rows.filter(item => item.jobLead.ownerId !== null);
+      const curated = selectIndiaPreferredMix(
+        rows.filter(item => item.jobLead.ownerId === null && classifyJobRegion(item.jobLead) !== 'FOREIGN'),
+        item => classifyJobRegion(item.jobLead),
+        { targetIndiaRatio: env.INDIA_PREFERENCE_RATIO, allowGlobalFallbackWhenEmpty: true },
+      );
+      const keepCuratedIds = new Set(curated.map(item => item.jobLead.id));
+      const keepIds = new Set([...owned.map(item => item.jobLead.id), ...keepCuratedIds]);
+      curatedFiltered = rows.filter(item => keepIds.has(item.jobLead.id));
+    }
+  }
+
+  const selected = morning ? morningSelection(curatedFiltered) : curatedFiltered;
   res.json(selected.map(item => ({ ...item, jobLead: jobDetails(item.jobLead) })));
+}));
+workspace.post('/answer-question', aiLimit, express.json({ limit: '24kb' }), handle(async (req, res) => {
+  res.json(await answerApplicationQuestion(res.locals.user.id, req.body));
 }));
 workspace.post('/leads/refresh', handle(async (_req, res) => {
   await syncUserQueue(res.locals.user.id);

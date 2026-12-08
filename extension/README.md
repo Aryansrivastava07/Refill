@@ -1,11 +1,11 @@
-# Refill ATS Autofill
+# Refill Application Bot & Autofill
 
-Load the `extension` directory through Chrome’s **Extensions → Developer mode → Load unpacked**, or package its contents with `manifest.json` at the archive root for distribution.
+Load the `extension` directory through Chrome’s **Extensions → Developer mode → Load unpacked**, or package its contents with `manifest.json` at the archive root.
 
 1. Parse a resume in Refill. Under **Integrations → Extension autofill**, generate and copy the pairing string.
 2. Paste it into the extension popup and select **Connect profile**.
-3. On a Greenhouse, Lever or Ashby application, select **Fill empty fields**. Review the filled values and submit the application yourself.
+3. Open a supported job application page (Greenhouse, Lever, Ashby, Workday, Naukri, Indeed India, Internshala, Unstop, Wellfound, Google Forms):
+   - Use **Fill empty contact fields** in the popup for standard name/email/phone/links.
+   - Click the floating **Refill Apply Bot** launcher (or **Open floating question bot** in the popup) to scan screening questions on the form or paste any custom question, generate a resume-grounded draft (Gemini primary + free lightweight fallback model), and insert it for review. The extension never auto-submits forms.
 
-The popup requests only name, email, phone, location and professional links from the paired Refill API. The pairing credential stays in extension-local storage restricted to trusted extension contexts. Each fill checks the credential with the API. The content script receives contact fields only. It skips populated, hidden and unsupported fields. Disconnect locally to remove the credential, or revoke it in the web workspace to invalidate every copy.
-
-Chrome Web Store submission details: single purpose is user-triggered contact-field autofill on supported application sites. `activeTab` identifies the tab the user chose, `storage` remembers the pairing, and content scripts run on the four ATS origins in the manifest. Distribution requires the publisher’s store listing, screenshots, privacy disclosures and support contact.
+The pairing credential stays in `chrome.storage.local` restricted to trusted extension contexts and is used only by the MV3 background service worker when calling the paired Refill API.

@@ -5,6 +5,7 @@ import { ApiError, request } from './lib/api'
 import { FileText, Loader2, Plus, RefreshCw, Upload, Pencil } from 'lucide-react'
 
 import { WorkspaceNav, tabs } from './WorkspaceNav'
+import { ApplyBotWidget } from './ApplyBotWidget'
 import { CvBuilder } from './CvBuilder'
 import { Dialog } from './Dialog'
 import { showToast } from './Toast'
@@ -200,12 +201,13 @@ function Keys({ account, update }: { account: Account, update: (a: Account) => v
 const tabSubtitles: Record<string, string> = {
   queue: 'Relevant opportunities (50%+ match) ready for your morning review.',
   leads: 'Curated and captured jobs matching your resume and preferences.',
+  applied: 'Jobs you have marked as applied, kept for follow-ups and interview prep.',
   social: 'Jobs captured from Telegram, Instagram Reels, LinkedIn, and manual links.',
   profile: 'Your parsed resume powers match scores, outreach drafts, and tailored CVs.',
   integrations: 'Connect Telegram, your personal Gemini key, browser extension, and morning digest.',
 }
 export function Personal({ tab }: { tab: string }) {
-  const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning' : tab === 'social' ? 'workspace/leads?view=social' : 'workspace/leads'
+  const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning' : tab === 'social' ? 'workspace/leads?view=social' : tab === 'applied' ? 'workspace/leads?view=applied' : 'workspace/leads'
   const [account, setAccount] = useState<Account | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [leads, setLeads] = useState<Lead[]>([])
@@ -223,7 +225,7 @@ export function Personal({ tab }: { tab: string }) {
         const user = await request<Account>('auth/me')
         if (!active) return
         setAccount(user)
-        if (tab === 'profile' || tab === 'queue' || tab === 'leads' || tab === 'social') {
+        if (tab === 'profile' || tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'applied') {
           const [prof, leadRows] = await Promise.all([
             request<Profile | null>('workspace/profile'),
             tab === 'profile' ? Promise.resolve(null) : request<Lead[]>(leadsPath),
@@ -249,12 +251,12 @@ export function Personal({ tab }: { tab: string }) {
     finally { setRefreshing(false) }
   }
   const current = tabs.find(t => t.id === tab) || tabs[0]
-  const isLeadTab = tab === 'queue' || tab === 'leads' || tab === 'social'
+  const isLeadTab = tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'applied'
   const signOut = account ? async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { showToast(message(e), 'error') } } : undefined
   return <main className="workspace"><WorkspaceNav tab={tab} personal onSignOut={signOut}/>
     {(loading || refreshing) && <div className="top-loader" aria-hidden="true"/>}
     <div className="workspace-title">
-      <div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'queue' ? 'Morning queue' : tab === 'social' ? 'Social leads' : current.title}</h1><p>{tabSubtitles[tab] || ''}</p></div>
+      <div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1><p>{tabSubtitles[tab] || ''}</p></div>
       {account && isLeadTab && <div className="toolbar-actions">
         {(tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 className="spin"/> : <RefreshCw/>}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
         <button type="button" className="primary" onClick={() => setCapture(true)}><Plus/>Add lead</button>
@@ -263,6 +265,8 @@ export function Personal({ tab }: { tab: string }) {
     {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin"/><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button onClick={() => setReload(n => n + 1)}>Retry</button></div> : !account ? <div className="panel key-panel"><AuthForm enter={user => { setAccount(user); setReload(n => n + 1) }}/></div> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account} update={setAccount}/><Connections/></div> : <>
       {tab !== 'profile' && !hasKey && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> (or configure <code>GEMINI_API_KEY</code> in <code>.env</code>) to parse resumes, capture social leads, and build tailored CVs.</p>}
       {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey}/> : <>{capture && <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture saved={async res => { setLeads(await request(leadsPath)); setCapture(false); showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success') }}/></Dialog>}
-      <LiveLeads key={tab} social={tab === 'social'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status} : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))}/></>}
-    </>}</main>
+      <LiveLeads key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null} : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))}/></>}
+    </>}
+    {account && <ApplyBotWidget hasProfile={Boolean(profile?.parsedJson)} jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))}/>}
+  </main>
 }

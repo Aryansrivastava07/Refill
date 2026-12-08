@@ -60,8 +60,8 @@ export function Connections() {
 
     <article className="panel integration-card">
       <div className="integration-body">
-        <h2>Extension autofill</h2>
-        <p>Paste a pairing string into the Refill Chrome extension. It grants access to your profile contact fields.</p>
+        <h2>Extension bot &amp; autofill</h2>
+        <p>Paste a pairing string into the Refill Chrome extension to autofill contact fields and open the floating AI bot on job forms (Gemini + free lightweight fallback).</p>
         {pair && <div className="pairing-row">
           <label>Pairing string<input aria-label="Pairing string" readOnly type="password" value={pair} onFocus={e => e.target.select()}/></label>
           <button type="button" onClick={() => run(async () => { await navigator.clipboard.writeText(pair); showToast('Pairing string copied.', 'success') })}>Copy</button>

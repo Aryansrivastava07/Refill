@@ -37,6 +37,15 @@ const envSchema = z.object({
   SESSION_CROSS_SITE: boolFlag(false),
   GEMINI_MODEL: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('gemini-3.5-flash-lite'),
   GEMINI_API_KEY: z.string().optional().default(''),
+  // Secondary lightweight free LLM fallback (when Gemini fails or quota/location is rejected)
+  GROQ_API_KEY: z.string().optional().default(''),
+  GROQ_MODEL: z.string().regex(/^[a-zA-Z0-9._:/-]+$/).default('llama-3.1-8b-instant'),
+  OPENROUTER_API_KEY: z.string().optional().default(''),
+  OPENROUTER_MODEL: z.string().regex(/^[a-zA-Z0-9._:/-]+$/).default('meta-llama/llama-3.1-8b-instruct:free'),
+  FALLBACK_LLM_URL: z.string().optional().default(''),
+  FALLBACK_LLM_API_KEY: z.string().optional().default(''),
+  FALLBACK_LLM_MODEL: z.string().optional().default(''),
+  ENABLE_FREE_POLLINATIONS_FALLBACK: boolFlag(true),
 
   // Backend-only source feature flags (never exposed as internal debug notes in UI)
   ENABLE_GREENHOUSE: boolFlag(true),

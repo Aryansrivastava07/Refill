@@ -81,14 +81,24 @@ export async function syncUserQueue(userId: string, options: { skipAi?: boolean 
   const existing = await prisma.queueItem.findMany({ where: { userId }, include: { jobLead: true } });
   const byLead = new Map(existing.map(i => [i.jobLeadId, i]));
   const rankProfile = candidateForRank(user.profile);
+  const foreignRequested = user.profile?.location
+    ? isExplicitForeignLocationQuery([user.profile.location.toLowerCase()])
+    : false;
+
+  const staleForeignIds = foreignRequested
+    ? []
+    : existing
+        .filter(item => item.jobLead.ownerId === null && item.status === 'QUEUED' && classifyJobRegion(item.jobLead) === 'FOREIGN')
+        .map(item => item.id);
+  const staleForeignSet = new Set(staleForeignIds);
 
   // 1. Score all existing modifiable items and new global items deterministically
   const scoredExisting = existing
-    .filter(item => item.jobLead.ownerId === userId || item.status === 'QUEUED')
+    .filter(item => !staleForeignSet.has(item.id) && (item.jobLead.ownerId === userId || item.status === 'QUEUED'))
     .map(item => ({ item, job: item.jobLead, ...rank(item.jobLead, rankProfile) }));
 
   const scoredNewGlobal = global
-    .filter(j => !byLead.has(j.id))
+    .filter(j => !byLead.has(j.id) && (foreignRequested || classifyJobRegion(j) !== 'FOREIGN'))
     .map(job => ({ job, ...rank(job, rankProfile) }))
     .sort((a, b) => b.matchScore - a.matchScore);
 
@@ -100,7 +110,9 @@ export async function syncUserQueue(userId: string, options: { skipAi?: boolean 
   ].slice(0, aiBatchLimit);
   const aiScores = key && user.profile ? await aiRankJobs(key, user.profile, shortlistPool) : new Map();
 
-  const updates: Promise<unknown>[] = [];
+  const updates: Promise<unknown>[] = staleForeignIds.length
+    ? [prisma.queueItem.deleteMany({ where: { id: { in: staleForeignIds } } })]
+    : [];
   for (const entry of scoredExisting) {
     const refined = aiScores.get(entry.job.id) ?? { matchScore: entry.matchScore, matchReason: entry.matchReason };
     if (entry.item.matchScore !== refined.matchScore || entry.item.matchReason !== refined.matchReason) {
@@ -109,9 +121,6 @@ export async function syncUserQueue(userId: string, options: { skipAi?: boolean 
   }
 
   const name = user.profile?.fullName || user.name;
-  const foreignRequested = user.profile?.location
-    ? isExplicitForeignLocationQuery([user.profile.location.toLowerCase()])
-    : false;
   const matchedNewGlobal = scoredNewGlobal
     .map(entry => ({ job: entry.job, ...(aiScores.get(entry.job.id) ?? { matchScore: entry.matchScore, matchReason: entry.matchReason }) }))
     .filter(entry => entry.matchScore >= minimumMatch)

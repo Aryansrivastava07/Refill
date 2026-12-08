@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma } from '../lib/prisma.js';
+import { answerApplicationQuestion } from '../lib/applyAssistant.js';
 import { captureLead, captureSchema } from '../lib/capture.js';
 import { reply, botCall, effectiveWebhookSecret } from '../lib/telegram.js';
 import { codeHash } from './integrations.js';
@@ -98,7 +99,15 @@ async function processMessage(msg: z.infer<typeof message>, chat: string) {
     });
     return result.count ? 'Linked to Refill. Forward a hiring post, Reel URL or short MP4 to save a lead.' : 'Code invalid or expired. Generate another in Integrations.';
   }
-  if (!user || text === '/start') return user ? 'Forward a hiring post to capture a lead in Refill.' : 'Open Refill Integrations and send the six-digit linking code here.';
+  if (!user || text === '/start') return user ? 'Forward a hiring post to capture a lead in Refill, or send /ask <job form question> to draft an answer from your resume.' : 'Open Refill Integrations and send the six-digit linking code here.';
+  if (/^\/ask(?:\s+|$)/i.test(text)) {
+    const question = text.replace(/^\/ask\s*/i, '').trim();
+    if (question.length < 2) return 'Send a question after /ask, for example: /ask Why do you want to join this company?';
+    const draft = await answerApplicationQuestion(user.id, { question });
+    const missing = draft.missingFacts.length ? `\n\nConfirm before submitting: ${draft.missingFacts.join(', ')}` : '';
+    const modelNote = draft.fallbackUsed ? `Fallback (${draft.modelUsed})` : draft.modelUsed;
+    return `${draft.answer}${missing}\n\n— Drafted by ${modelNote}`;
+  }
   const url = text.match(/https?:\/\/[^\s<>]+/i)?.[0];
   let file;
   if (msg.video) {

@@ -44,6 +44,7 @@ type SearchResponse = {
 
 export type Lead = {
   status: string
+  appliedAt?: string | null
   matchScore: number
   matchReason: string | null
   coldEmailSubject: string | null
@@ -469,6 +470,7 @@ export function LiveLeads({
   leads,
   queue,
   social = false,
+  applied = false,
   hasKey,
   candidateSkills,
   update,
@@ -478,6 +480,7 @@ export function LiveLeads({
   leads: Lead[]
   queue: boolean
   social?: boolean
+  applied?: boolean
   hasKey?: boolean
   candidateSkills?: string[]
   update: (id: string, status: string) => void
@@ -485,22 +488,31 @@ export function LiveLeads({
   remove?: (id: string) => void
 }) {
   const [busy, setBusy] = useState('')
-  const [selected, setSelected] = useState('')
   const [detailId, setDetailId] = useState('')
   const [pasteId, setPasteId] = useState('')
   const [pasteText, setPasteText] = useState('')
   const [filters, setFilters] = useState<Record<string, string>>({})
-  const fields = (l: Lead): Record<string, string> => ({
-    Status: l.status,
-    Source: l.jobLead.sourceType,
-    'Work mode': l.jobLead.workMode,
-    Experience: l.jobLead.experienceLevel,
-  })
+  const fields = (l: Lead): Record<string, string> => (
+    queue || applied
+      ? {
+          Source: l.jobLead.attribution || readable(l.jobLead.sourceType),
+          'Work mode': l.jobLead.workMode,
+          Experience: l.jobLead.experienceLevel,
+        }
+      : {
+          Status: l.status,
+          Source: l.jobLead.attribution || readable(l.jobLead.sourceType),
+          'Work mode': l.jobLead.workMode,
+          Experience: l.jobLead.experienceLevel,
+        }
+  )
   const expired = (l: Lead) => l.jobLead.linkStatus === 'EXPIRED' || Boolean(l.jobLead.deadline && Date.parse(l.jobLead.deadline) < Date.now())
-  const rows = leads.filter(l => queue
-    ? l.status === 'QUEUED' && !expired(l)
-    : Object.entries(filters).every(([k, v]) => !v || fields(l)[k] === v))
-  const current = rows.find(l => l.jobLead.id === selected) ?? rows[0]
+  const baseRows = queue
+    ? leads.filter(l => l.status === 'QUEUED' && !expired(l))
+    : applied
+      ? leads.filter(l => l.status === 'APPLIED')
+      : leads
+  const rows = baseRows.filter(l => Object.entries(filters).every(([k, v]) => !v || fields(l)[k] === v))
   const detailLead = detailId ? rows.find(l => l.jobLead.id === detailId) || leads.find(l => l.jobLead.id === detailId) || null : null
   const hasFilters = Object.values(filters).some(Boolean)
 
@@ -526,8 +538,7 @@ export function LiveLeads({
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Unable to re-extract lead.'
       showToast(msg, 'error')
-      // Only reveal caption fallback if user is already viewing the lead detail panel; never auto-open a modal.
-      if (/paste its caption/i.test(msg) && (queue || detailId === id)) {
+      if (/paste its caption/i.test(msg) && detailId === id) {
         setPasteId(id)
       }
     } finally {
@@ -539,7 +550,6 @@ export function LiveLeads({
     try {
       await request('workspace/leads/' + id, 'DELETE')
       if (detailId === id) setDetailId('')
-      if (selected === id) setSelected('')
       remove?.(id)
       showToast('Lead removed.', 'info')
     } catch (e) {
@@ -555,17 +565,19 @@ export function LiveLeads({
 
   const emptyMessage = social
     ? 'No social or Telegram leads yet. Forward a post to your linked Telegram bot or click Add lead above.'
-    : queue
-      ? 'No queued matches right now. Upload or refine your resume, or add a hiring post.'
-      : 'No matching leads found yet. Upload your resume in Profile & Resume or refresh matches.'
+    : applied
+      ? 'Mark any role as Applied from your Queue or Leads tab to track your submitted applications here.'
+      : queue
+        ? 'No queued matches right now. Upload or refine your resume, or add a hiring post.'
+        : 'No matching leads found yet. Upload your resume in Profile & Resume or refresh matches.'
 
   return <>
-    {!queue && leads.length > 0 && <div className="filters-bar">
+    {baseRows.length > 0 && <div className="filters-bar">
       <div className="filters">
-        {Object.keys(fields(leads[0])).map(k => <label key={k}>{k}
+        {Object.keys(fields(baseRows[0])).map(k => <label key={k}>{k}
           <select value={filters[k] || ''} onChange={e => setFilters({ ...filters, [k]: e.target.value })}>
             <option value="">All</option>
-            {[...new Set(leads.map(l => fields(l)[k]))].map(v => <option key={v} value={v}>{readable(v)}</option>)}
+            {[...new Set(baseRows.map(l => fields(l)[k]))].map(v => <option key={v} value={v}>{k === 'Source' ? v : readable(v)}</option>)}
           </select>
         </label>)}
       </div>
@@ -573,25 +585,11 @@ export function LiveLeads({
     </div>}
     {!rows.length && <div className="panel empty">
       <Inbox/>
-      <h2>{hasFilters && !queue ? 'No matching leads for these filters' : social ? 'No social leads yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
-      <p>{hasFilters && !queue ? 'Reset filters to see all saved leads.' : emptyMessage}</p>
-      {hasFilters && !queue && <button type="button" onClick={() => setFilters({})}>Clear filters</button>}
+      <h2>{hasFilters ? 'No matching leads for these filters' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
+      <p>{hasFilters ? 'Reset filters to see all matching leads.' : emptyMessage}</p>
+      {hasFilters ? <button type="button" onClick={() => setFilters({})}>Clear filters</button> : applied && <a href="#account/queue" className="button">Review Morning queue</a>}
     </div>}
-    {queue && current && <div className="queue-grid">
-      <aside className="list panel" aria-label="Ranked opportunities">
-        <div className="list-heading">Up next <span>{rows.length}</span></div>
-        {rows.map(l => <button key={l.jobLead.id} type="button" className={'job-row' + (current === l ? ' active' : '')} aria-pressed={current === l} onClick={() => setSelected(l.jobLead.id)}>
-          <CompanyMonogram company={l.jobLead.company}/>
-          <span><strong>{l.jobLead.role}</strong><small>{l.jobLead.company} · {readable(l.jobLead.sourceType)}</small></span>
-          <b>{l.matchScore}%</b>
-        </button>)}
-      </aside>
-      <article className="detail panel">
-        <LeadDetailView lead={current} isExpired={expired(current)} hasKey={hasKey} candidateSkills={candidateSkills} busy={busy} onChangeStatus={change} onReextract={replace && hasKey ? reextract : undefined} onRemove={remove ? deleteLead : undefined} onCopy={copy}/>
-        {pasteId === current.jobLead.id && replace && hasKey && <CaptionPasteForm busy={!!busy} text={pasteText} setText={setPasteText} onSubmit={() => void reextract(current.jobLead.id, pasteText.trim())} onDismiss={() => { setPasteId(''); setPasteText('') }}/>}
-      </article>
-    </div>}
-    {!queue && rows.length > 0 && <div className="personal-leads">
+    {rows.length > 0 && <div className="personal-leads">
       {rows.map(l => {
         const j = l.jobLead
         const isExpired = expired(l)
@@ -619,7 +617,15 @@ export function LiveLeads({
             </div>
             <div className="lead-card-score">
               <span className="badge badge-score">{l.matchScore}%</span>
-              <span className={'lead-state' + (isExpired || unindexed ? ' warn' : '')}>{isExpired ? 'Expired' : unindexed ? 'Unindexed' : readable(l.status)}</span>
+              <span className={'lead-state' + (isExpired || unindexed ? ' warn' : '')}>
+                {l.status === 'APPLIED' && l.appliedAt
+                  ? `Applied · ${l.appliedAt.slice(0, 10)}`
+                  : isExpired
+                    ? 'Expired'
+                    : unindexed
+                      ? 'Unindexed'
+                      : readable(l.status)}
+              </span>
             </div>
           </div>
           <p className="lead-meta-line">{metaLine}</p>

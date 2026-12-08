@@ -1,8 +1,10 @@
 import express, { Router } from 'express';
 import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { env } from '../config/env.js';
+import { answerApplicationQuestion } from '../lib/applyAssistant.js';
 import { prisma } from '../lib/prisma.js';
 import { botCall, effectiveWebhookOrigin, effectiveWebhookSecret, getBotUsername, isTelegramPollingEnabled } from '../lib/telegram.js';
 import { HttpError, handle } from '../middleware/errorHandler.js';
@@ -105,4 +107,22 @@ export const extensionProfile = handle(async (req, res) => {
   if (!user) throw new HttpError(401, 'Pair the extension again in Integrations.');
   if (!user.profile) throw new HttpError(404, 'Parse your resume in Refill first.');
   res.json(user.profile);
+});
+
+export const extensionAiLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 25,
+  validate: { xForwardedForHeader: false },
+  message: { error: 'Too many form assistant requests. Wait a moment before asking again.' },
+});
+
+export const extensionAnswerQuestion = handle(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const token = /^Bearer ([a-f0-9]{64})$/.exec(req.header('authorization') || '')?.[1];
+  const user = token && await prisma.user.findUnique({
+    where: { extensionTokenHash: tokenHash(token) },
+    select: { id: true },
+  });
+  if (!user) throw new HttpError(401, 'Pair the extension again in Integrations.');
+  res.json(await answerApplicationQuestion(user.id, req.body));
 });

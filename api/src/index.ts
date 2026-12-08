@@ -12,7 +12,7 @@ import { healthRouter } from './routes/health.js';
 import { auth, optionalGeminiKey } from './routes/auth.js';
 import { workspace } from './routes/workspace.js';
 import { handleTelegramUpdate, telegram } from './routes/telegram.js';
-import { extensionProfile } from './routes/integrations.js';
+import { extensionAiLimit, extensionAnswerQuestion, extensionProfile } from './routes/integrations.js';
 import { prisma } from './lib/prisma.js';
 import { maybeRefreshStaleIndiaBoards } from './lib/discovery.js';
 import { classifyJobRegion, selectIndiaPreferredMix } from './lib/indiaPreference.js';
@@ -30,8 +30,9 @@ export function createApp() {
     next();
   });
   app.use('/api/telegram', telegram);
-  app.use('/api/extension/profile', cors({ origin: /^chrome-extension:\/\/[a-p]{32}$/, methods: ['GET'], allowedHeaders: ['Authorization'] }));
+  app.use('/api/extension', cors({ origin: /^chrome-extension:\/\/[a-p]{32}$/, methods: ['GET', 'POST', 'OPTIONS'], allowedHeaders: ['Authorization', 'Content-Type'] }));
   app.get('/api/extension/profile', extensionProfile);
+  app.post('/api/extension/answer-question', express.json({ limit: '24kb' }), extensionAiLimit, extensionAnswerQuestion);
   app.use(
     cors({
       origin: allowedOrigins,

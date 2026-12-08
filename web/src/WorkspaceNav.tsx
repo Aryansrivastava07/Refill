@@ -1,8 +1,9 @@
-import { Bookmark, Compass, Inbox, LogOut, Plug, Send, UserRound } from 'lucide-react'
+import { Bookmark, CheckCheck, Compass, Inbox, LogOut, Plug, Send, UserRound } from 'lucide-react'
 
 const baseTabs = [
   { id: 'queue', title: 'Queue', icon: Inbox },
   { id: 'leads', title: 'Leads', icon: Bookmark },
+  { id: 'applied', title: 'Applied', icon: CheckCheck },
 ]
 
 const accountTabs = [

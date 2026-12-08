@@ -105,7 +105,7 @@ export function App() {
   const [modal, setModal] = useState<'reset' | null>(null)
   const [entries, setEntries] = useState(readEntries)
   const [now, setNow] = useState(Date.now)
-  const [selected, setSelected] = useState('')
+  const [detailId, setDetailId] = useState('')
   const [filters, setFilters] = useState(defaults)
   useEffect(() => {
     const navigate = () => { setTab(route()); setModal(null); window.scrollTo(0, 0) }
@@ -119,8 +119,13 @@ export function App() {
   useEffect(() => { save('queue.v1', JSON.stringify(entries)) }, [entries])
   const status = (job: Job) => statusOf(entries, job.id, now)
   const queued = jobs.filter(j => status(j) === 'Queued')
-  const listed = tab === 'leads' ? jobs.filter(j => (!filters.Status || status(j) === filters.Status) && (!filters.Source || j.source === filters.Source) && (!filters['Work mode'] || j.mode === filters['Work mode']) && (!filters.Experience || j.level === filters.Experience)) : queued
-  const current = listed.find(j => j.id === selected) ?? listed[0]
+  const applied = jobs.filter(j => status(j) === 'Applied')
+  const listed = tab === 'leads'
+    ? jobs.filter(j => (!filters.Status || status(j) === filters.Status) && (!filters.Source || j.source === filters.Source) && (!filters['Work mode'] || j.mode === filters['Work mode']) && (!filters.Experience || j.level === filters.Experience))
+    : tab === 'applied'
+      ? applied
+      : queued
+  const current = listed.find(j => j.id === detailId) ?? null
   function change(next: Status) {
     if (!current) return
     setEntries(prev => ({ ...prev, [current.id]: next === 'Snoozed' ? { status: next, until: Date.now() + 86400000 } : { status: next } }))
@@ -128,11 +133,42 @@ export function App() {
   }
   return <><header><div className="bar"><Brand/><div className="actions">{tab && tab !== 'discover' && !tab.startsWith('account/') && <span className="badge guest">Guest demo</span>}<button className="icon" aria-label={dark ? 'Use light theme' : 'Use dark theme'} onClick={() => setDark(!dark)}>{dark ? <Sun/> : <Moon/>}</button>{!tab && <><a className="textlink" href="#discover">Open roles</a><a className="button" href="#account/queue">{session === 'member' ? 'Dashboard' : session === 'guest' ? 'Sign in' : 'Workspace'}</a></>}</div></div></header>
     {!tab ? <Landing session={session}/> : tab === 'discover' ? <PublicJobs personal={session !== 'guest'}/> : tab.startsWith('account/') ? <Personal tab={tab.slice(8)}/> : <main className="workspace"><WorkspaceNav tab={tab} personal={false}/>
-    <div className="workspace-title"><div><div className="eyebrow"><Sunrise size={16}/> Sample workspace</div><h1>{{ queue: 'Morning queue', leads: 'Saved leads', profile: 'Profile & Resume', integrations: 'Integrations' }[tab]}</h1><p>{{ queue: queued.length + ' opportunities ready to review, ranked by fit.', leads: 'Explore your captured posts and curated board listings.', profile: 'The candidate behind your matches and outreach drafts.', integrations: 'Explore capture tools and set your demo digest preferences.' }[tab]}</p></div>{tab === 'queue' && <button onClick={() => setModal('reset')}>Reset demo queue</button>}</div>
+    <div className="workspace-title"><div><div className="eyebrow"><Sunrise size={16}/> Sample workspace</div><h1>{{ queue: 'Morning queue', leads: 'Saved leads', applied: 'Applied jobs', profile: 'Profile & Resume', integrations: 'Integrations' }[tab]}</h1><p>{{ queue: queued.length + ' opportunities ready to review, ranked by fit.', leads: 'Explore your captured posts and curated board listings.', applied: 'Review roles you have marked as applied in the interactive demo.', profile: 'The candidate behind your matches and outreach drafts.', integrations: 'Explore capture tools and set your demo digest preferences.' }[tab]}</p></div>{tab === 'queue' && <button onClick={() => setModal('reset')}>Reset demo queue</button>}</div>
     {tab === 'profile' ? <Profile/> : tab === 'integrations' ? <Integrations/> : <>{tab === 'leads' && <div className="filters">{(Object.keys(defaults) as (keyof typeof defaults)[]).map(key => <label key={key}>{key}<select value={filters[key]} onChange={e => setFilters({ ...filters, [key]: e.target.value })}><option value="">All</option>{filterOptions[key].map(op => <option key={op}>{op}</option>)}</select></label>)}</div>}
-    {current ? <div className="queue-grid"><div className="list panel"><div className="list-heading">{tab === 'queue' ? 'Up next' : 'Matching leads'} <span>{listed.length}</span></div>{listed.map(j => <button className={'job-row' + (current.id === j.id ? ' active' : '')} aria-pressed={current.id === j.id} key={j.id} onClick={() => setSelected(j.id)}><Company job={j}/><span><strong>{j.role}</strong><small>{j.company} · {tab === 'queue' ? j.source : status(j)}</small></span><b>{j.score}%</b></button>)}</div><JobDetail key={current.id} job={current} status={status(current)} change={change} notify={msg => showToast(msg, 'info')}/></div> : <div className="panel empty"><Inbox/><h2>{tab === 'leads' ? 'No matching leads' : 'Your queue is clear'}</h2>{tab === 'leads' ? <button onClick={() => setFilters(defaults)}>Clear filters</button> : <a href="#leads" className="button" onClick={() => setFilters(defaults)}>Review saved leads</a>}</div>}</>}</main>}
+    {listed.length > 0 ? <div className="personal-leads">{listed.map(j => {
+      const s = status(j)
+      return <article key={j.id} className="panel lead-card">
+        <div className="lead-card-head">
+          <Company job={j}/>
+          <div className="lead-card-title">
+            <h3>{j.role}</h3>
+            <p className="lead-company">{j.company} · {j.location}</p>
+          </div>
+          <div className="lead-card-score">
+            <span className="badge badge-score">{j.score}%</span>
+            <span className="lead-state">{s}</span>
+          </div>
+        </div>
+        <p className="lead-meta-line">{j.source} · {j.mode} · {j.level}</p>
+        <ul className="skill-list compact-skills">
+          {j.skills.slice(0, 3).map((sk, n) => <li key={n}>{sk}</li>)}
+          {j.skills.length > 3 && <li className="skill-more">+{j.skills.length - 3}</li>}
+        </ul>
+        <p className="lead-summary">{j.excerpt || `${j.company} is hiring a ${j.role} in ${j.location}.`}</p>
+        <div className="lead-card-actions">
+          <div className="lead-card-group">
+            <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
+            <a className="button btn-compact" href={j.portal} target="_blank" rel="noreferrer"><ExternalLink/>Apply</a>
+          </div>
+          {s === 'Queued'
+            ? <button type="button" className="primary btn-compact" onClick={() => { setEntries(prev => ({ ...prev, [j.id]: { status: 'Applied' } })); showToast(j.role + ' · Applied', 'success') }}><Check/>Mark applied</button>
+            : <button type="button" className="btn-compact" onClick={() => { setEntries(prev => ({ ...prev, [j.id]: { status: 'Queued' } })); showToast(j.role + ' · Queued', 'success') }}>Requeue</button>}
+        </div>
+      </article>
+    })}</div> : <div className="panel empty"><Inbox/><h2>{tab === 'leads' ? 'No matching leads' : tab === 'applied' ? 'No applied jobs yet' : 'Your queue is clear'}</h2>{tab === 'leads' ? <button onClick={() => setFilters(defaults)}>Clear filters</button> : <a href="#queue" className="button" onClick={() => setFilters(defaults)}>{tab === 'applied' ? 'Review morning queue' : 'Review saved leads'}</a>}</div>}</>}</main>}
+    {current && <Dialog title={current.role + ' · ' + current.company} close={() => setDetailId('')}><div className="lead-detail-modal"><JobDetail key={current.id} job={current} status={status(current)} change={change} notify={msg => showToast(msg, 'info')}/></div></Dialog>}
     <footer><Brand/><a className="textlink" href="#discover">Browse open roles</a><span>Social-to-application workspace</span></footer>
     <ToastHost/>
-    {modal === 'reset' && <Dialog title="Reset the demo queue?" close={() => setModal(null)}><p>Return all six sample leads to the morning queue and clear their application statuses.</p><div className="actions"><button onClick={() => setModal(null)}>Cancel</button><button className="primary" onClick={() => { setEntries({}); setSelected(''); setModal(null); showToast('Sample queue restored.', 'success') }}>Restore sample queue</button></div></Dialog>}
+    {modal === 'reset' && <Dialog title="Reset the demo queue?" close={() => setModal(null)}><p>Return all six sample leads to the morning queue and clear their application statuses.</p><div className="actions"><button onClick={() => setModal(null)}>Cancel</button><button className="primary" onClick={() => { setEntries({}); setDetailId(''); setModal(null); showToast('Sample queue restored.', 'success') }}>Restore sample queue</button></div></Dialog>}
   </>
 }
