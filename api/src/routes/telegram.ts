@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma } from '../lib/prisma.js';
 import { captureLead, captureSchema } from '../lib/capture.js';
-import { reply, botCall } from '../lib/telegram.js';
+import { reply, botCall, effectiveWebhookSecret } from '../lib/telegram.js';
 import { codeHash } from './integrations.js';
 import { handle, HttpError } from '../middleware/errorHandler.js';
 
@@ -43,7 +43,14 @@ export async function handleTelegramUpdate(rawBody: unknown): Promise<number> {
   try {
     let response: string;
     try { response = previousReply ?? await processMessage(event.message, chat); }
-    catch (e) { if (e instanceof HttpError && e.status < 500 && e.status !== 429) response = e.message; else throw e; }
+    catch (e) {
+      if (e instanceof HttpError && e.status < 500 && e.status !== 429) {
+        response = e.message;
+      } else {
+        console.error('[telegram:process]', e instanceof Error ? e.message : e);
+        response = 'Could not process that message right now — please try again shortly or paste the post caption.';
+      }
+    }
     if (!previousReply) await prisma.telegramUpdate.update({ where: { id }, data: { replyText: response } });
     await reply(chat, response);
     await prisma.telegramUpdate.update({ where: { id }, data: { completed: true } });
@@ -55,7 +62,8 @@ export async function handleTelegramUpdate(rawBody: unknown): Promise<number> {
 }
 
 telegram.post('/webhook', (req, res, next) => {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET || !timingSafeEqual(digest(req.header('X-Telegram-Bot-Api-Secret-Token') || ''), digest(env.TELEGRAM_WEBHOOK_SECRET))) {
+  const secret = effectiveWebhookSecret();
+  if (!env.TELEGRAM_BOT_TOKEN || !secret || !timingSafeEqual(digest(req.header('X-Telegram-Bot-Api-Secret-Token') || ''), digest(secret))) {
     res.sendStatus(403);
     return;
   }
@@ -65,9 +73,18 @@ telegram.post('/webhook', (req, res, next) => {
   limit: 10,
   validate: { xForwardedForHeader: false },
   keyGenerator: req => String(req.body?.message?.chat?.id || 'other'),
-}), handle(async (req, res) => {
-  res.sendStatus(await handleTelegramUpdate(req.body));
-}));
+}), (req, res) => {
+  const parsed = update.safeParse(req.body);
+  if (!parsed.success) {
+    res.sendStatus(400);
+    return;
+  }
+  // Acknowledge Telegram immediately so slow URL/video extraction does not trigger webhook retries.
+  res.sendStatus(200);
+  void handleTelegramUpdate(parsed.data).catch(err => {
+    console.error('[telegram:webhook:async]', err instanceof Error ? err.message : err);
+  });
+});
 
 async function processMessage(msg: z.infer<typeof message>, chat: string) {
   const text = (msg.text || msg.caption || '').trim();

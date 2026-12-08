@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma } from '../lib/prisma.js';
-import { botCall, getBotUsername, isTelegramPollingEnabled } from '../lib/telegram.js';
+import { botCall, effectiveWebhookOrigin, effectiveWebhookSecret, getBotUsername, isTelegramPollingEnabled } from '../lib/telegram.js';
 import { HttpError, handle } from '../middleware/errorHandler.js';
 
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -14,8 +14,8 @@ export const integrations = Router();
 
 function telegramMode() {
   if (!env.TELEGRAM_BOT_TOKEN.trim()) return 'unconfigured' as const;
+  if (effectiveWebhookOrigin() && effectiveWebhookSecret()) return 'webhook' as const;
   if (isTelegramPollingEnabled()) return 'polling' as const;
-  if (env.TELEGRAM_WEBHOOK_SECRET.trim()) return 'webhook' as const;
   return 'unconfigured' as const;
 }
 
@@ -61,8 +61,8 @@ integrations.post('/telegram/claim', handle(async (_req, res) => {
   if (!env.TELEGRAM_BOT_TOKEN.trim()) {
     throw new HttpError(409, 'Add TELEGRAM_BOT_TOKEN in .env first.');
   }
-  const webhookOrigin = env.TELEGRAM_WEBHOOK_URL.trim().replace(/\/+$/, '');
-  const webhookSecret = env.TELEGRAM_WEBHOOK_SECRET.trim();
+  const webhookOrigin = effectiveWebhookOrigin();
+  const webhookSecret = effectiveWebhookSecret();
   if (webhookOrigin && webhookSecret) {
     await botCall('setWebhook', {
       url: webhookOrigin + '/api/telegram/webhook',

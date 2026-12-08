@@ -12,7 +12,7 @@ export interface Board {
   key: string; source: SourceType; complete: boolean; load: () => Promise<Listing[]>;
 }
 export async function json(url: string) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(20000), redirect: 'error' });
+  const response = await fetch(url, { signal: AbortSignal.timeout(20000), redirect: 'follow' });
   if (!response.ok) throw new Error('Feed returned HTTP ' + response.status);
   return response.json() as Promise<unknown>;
 }

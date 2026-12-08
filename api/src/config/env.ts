@@ -52,7 +52,14 @@ const envSchema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional().default(''),
   TELEGRAM_WEBHOOK_URL: z.string().optional().default(''),
-  TELEGRAM_POLLING: boolFlag(false),
+  RENDER_EXTERNAL_URL: z.string().optional().default(''),
+  TELEGRAM_POLLING: z
+    .string()
+    .optional()
+    .transform((val) => {
+      if (val === undefined || val === '') return undefined;
+      return val.toLowerCase() === 'true' || val === '1';
+    }),
   INSTAGRAM_SESSION_ID: z.string().optional().default(''),
 });
 

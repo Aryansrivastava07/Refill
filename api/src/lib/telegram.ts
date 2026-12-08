@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { env } from '../config/env.js';
 import { prisma } from './prisma.js';
 import { HttpError } from '../middleware/errorHandler.js';
@@ -17,10 +18,23 @@ export function getBotUsername() {
   return env.TELEGRAM_BOT_USERNAME || discoveredBotUsername;
 }
 
-export function isTelegramPollingEnabled() {
-  if (!env.TELEGRAM_BOT_TOKEN.trim()) return false;
-  if (env.TELEGRAM_WEBHOOK_URL.trim() && env.TELEGRAM_WEBHOOK_SECRET.trim()) return false;
-  return env.TELEGRAM_POLLING || env.NODE_ENV !== 'production';
+export function effectiveWebhookOrigin(cfg: Pick<typeof env, 'TELEGRAM_WEBHOOK_URL' | 'RENDER_EXTERNAL_URL'> = env) {
+  return (cfg.TELEGRAM_WEBHOOK_URL.trim() || cfg.RENDER_EXTERNAL_URL.trim()).replace(/\/+$/, '');
+}
+
+export function effectiveWebhookSecret(cfg: Pick<typeof env, 'TELEGRAM_WEBHOOK_SECRET' | 'TELEGRAM_BOT_TOKEN' | 'ENCRYPTION_KEY'> = env) {
+  const explicit = cfg.TELEGRAM_WEBHOOK_SECRET.trim();
+  if (explicit) return explicit;
+  const token = cfg.TELEGRAM_BOT_TOKEN.trim();
+  if (!token) return '';
+  return createHmac('sha256', cfg.ENCRYPTION_KEY).update('refill-tg-webhook:' + token).digest('hex').slice(0, 32);
+}
+
+export function isTelegramPollingEnabled(cfg: typeof env = env) {
+  if (!cfg.TELEGRAM_BOT_TOKEN.trim()) return false;
+  if (effectiveWebhookOrigin(cfg) && effectiveWebhookSecret(cfg)) return false;
+  if (cfg.TELEGRAM_POLLING !== undefined) return cfg.TELEGRAM_POLLING;
+  return true;
 }
 
 export async function botCall(method: BotMethod, payload: object = {}) {
@@ -56,8 +70,8 @@ export async function claimTelegramTransport(onUpdate: (rawUpdate: unknown) => P
     console.warn('[telegram:init]', err instanceof Error ? err.message : 'Unable to reach Telegram API');
   }
 
-  const webhookOrigin = env.TELEGRAM_WEBHOOK_URL.trim().replace(/\/+$/, '');
-  const webhookSecret = env.TELEGRAM_WEBHOOK_SECRET.trim();
+  const webhookOrigin = effectiveWebhookOrigin();
+  const webhookSecret = effectiveWebhookSecret();
 
   if (webhookOrigin && webhookSecret) {
     try {
@@ -66,7 +80,7 @@ export async function claimTelegramTransport(onUpdate: (rawUpdate: unknown) => P
         secret_token: webhookSecret,
         allowed_updates: ['message'],
       });
-      console.log('[telegram:webhook] Registered webhook for Refill (previous webhook replaced).');
+      console.log('[telegram:webhook] Registered webhook for Refill:', webhookOrigin + '/api/telegram/webhook');
     } catch (err) {
       console.error('[telegram:webhook]', err instanceof Error ? err.message : 'Failed to register webhook');
     }

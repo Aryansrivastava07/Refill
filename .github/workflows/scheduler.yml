@@ -25,16 +25,27 @@ jobs:
       CRON_SECRET: ${{ secrets.CRON_SECRET }}
       JOB: ${{ inputs.job || (github.event.schedule == '30 17 * * *' && 'nightly-crawl' || 'morning-digest') }}
     steps:
+      - name: Validate secrets
+        shell: bash
+        run: |
+          test -n "${API_BASE_URL:-}" || { echo "Missing API_BASE_URL Actions secret"; exit 1; }
+          test -n "${CRON_SECRET:-}" || { echo "Missing CRON_SECRET Actions secret"; exit 1; }
       - name: Wait for API and database
         shell: bash
         run: |
-          for attempt in 1 2 3 4 5; do
-            if curl -fsS --max-time 45 "$API_BASE_URL/api/health" | jq -e '.database == "connected"' > /dev/null; then exit 0; fi
+          BASE_URL="${API_BASE_URL%/}"
+          for attempt in $(seq 1 12); do
+            RESP=$(curl -sS --max-time 45 "$BASE_URL/api/health" || true)
+            if echo "$RESP" | jq -e '.database == "connected"' > /dev/null 2>&1; then
+              exit 0
+            fi
+            echo "Attempt $attempt: waiting for $BASE_URL/api/health (got: ${RESP:-unreachable})"
             sleep 10
           done
           exit 1
       - name: Run scheduled job
         shell: bash
         run: |
-          curl --fail-with-body --silent --show-error --max-time 10000 \
-            -X POST -H "X-Cron-Secret: $CRON_SECRET" "$API_BASE_URL/api/cron/$JOB"
+          BASE_URL="${API_BASE_URL%/}"
+          curl --fail-with-body --silent --show-error --max-time 1800 \
+            -X POST -H "X-Cron-Secret: $CRON_SECRET" "$BASE_URL/api/cron/$JOB"
