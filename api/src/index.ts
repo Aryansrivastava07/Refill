@@ -69,6 +69,9 @@ export function createApp() {
     const geminiKey = await optionalGeminiKey(req);
     res.json(await naturalLanguageJobSearch({ query, forceWeb, geminiKey }));
   }));
+  app.get(['/', '/healthz'], (_req, res) => {
+    res.status(200).json({ ok: true, service: 'refill-api', version: '2.0.0' });
+  });
   app.use('/api/health', healthRouter);
   app.use('/api/cron', cronRouter);
 
@@ -81,7 +84,7 @@ export function createApp() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  createApp().listen(env.PORT, () => {
+  createApp().listen(env.PORT, '0.0.0.0', () => {
     console.log('Refill API listening on port ' + env.PORT);
     void claimTelegramTransport(handleTelegramUpdate);
   });
