@@ -131,13 +131,42 @@ export async function resolveApplyUrl(params: {
   return '';
 }
 
+export function isHeavySocialMediaUrl(url?: string | null): boolean {
+  if (!url || !URL.canParse(url)) return false;
+  const host = new URL(url).hostname.toLowerCase();
+  return /(?:^|\.)(?:instagram\.com|instagr\.am|tiktok\.com|youtube\.com|youtu\.be)$/i.test(host);
+}
+
+export function shouldQueueAsyncExtraction(input: { url?: string; text?: string; file?: unknown }): boolean {
+  if (!input.url || input.file) return false;
+  if (!isHeavySocialMediaUrl(input.url)) return false;
+  const captionLen = (input.text || '').replace(input.url, '').trim().length;
+  return captionLen < 80;
+}
+
+export async function enqueueReelExtractionTask(
+  userId: string,
+  payload: { url?: string; text?: string; sourceAnchor?: string; telegramChatId?: string },
+) {
+  return prisma.ingestionTask.create({
+    data: {
+      userId,
+      taskType: 'REEL_EXTRACT',
+      status: 'PENDING',
+      payload,
+    },
+    select: { id: true, status: true },
+  });
+}
+
 export async function expandSourceContent(url?: string, initialText?: string, file?: z.infer<typeof fileSchema>) {
   let sourceText = initialText;
   let directFetched = false;
   let mediaParts: Part[] = [];
   const needsUrlExpansion = Boolean(url && !file && (!sourceText || sourceText.replace(url, '').trim().length < 80));
   if (needsUrlExpansion && url) {
-    const content = await fetchPublicPostContent(url, { includeMedia: true });
+    // Express stays free of heavyweight yt-dlp spawns; heavy Reel extraction runs in the Python reel_worker.
+    const content = await fetchPublicPostContent(url, { includeMedia: false, enableYtDlp: false });
     if (content.text && !sourceText?.includes(content.text)) {
       directFetched = true;
       sourceText = [sourceText, content.text].filter(Boolean).join('\n\n');

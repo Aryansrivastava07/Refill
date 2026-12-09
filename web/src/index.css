@@ -114,6 +114,14 @@ dialog[open]:has(.cv-builder), dialog[open]:has(.lead-detail-modal) {
 .cv-tag-mod { background: var(--card); color: var(--green); border: 1px solid var(--line); }
 .cv-tag-omit { background: #f8e5d8; color: #8c4119; }
 :root[data-theme=dark] .cv-tag-omit { background: #4a2a19; color: #f6b896; }
+.cv-verify-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; padding-top: .35rem; border-top: 1px solid var(--line); }
+.cv-tag-pass { background: var(--accent); color: var(--green); }
+.cv-tag-warn { background: #f9eccb; color: #7a5600; }
+.cv-tag-fail { background: #f8d8d8; color: #8c1f1f; }
+:root[data-theme=dark] .cv-tag-warn { background: #3f3112; color: #f5d37e; }
+:root[data-theme=dark] .cv-tag-fail { background: #4a1a1a; color: #f59b9b; }
+.cv-checks-list { list-style: disc; padding-left: 1.2rem; margin: 0; display: grid; gap: .3rem; }
+.cv-checks-list li { color: var(--ink); font-size: .86rem; }
 .cv-editor { display: grid; gap: .45rem; font-weight: 600; }
 .cv-editor textarea { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); padding: .8rem; font: 400 .92rem/1.55 Inter, "Segoe UI", sans-serif; resize: vertical; }
 .cv-editor textarea.cv-latex-box { font-family: "Courier New", Consolas, monospace; font-size: .84rem; line-height: 1.45; }

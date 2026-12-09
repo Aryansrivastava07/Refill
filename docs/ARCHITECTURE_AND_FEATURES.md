@@ -1,12 +1,15 @@
 # Refill — Architecture, Features, Utilities & Data Crawling Guide
 
-Comprehensive technical reference of how **Refill** (`refill@2.0.0`) works across the backend API (`api/`), web frontend (`web/`), MV3 Chrome Extension (`extension/`), database (`api/prisma/`), and CI/scheduled jobs (`.github/workflows/`), intended as the baseline for planning the next development phase.
+Comprehensive technical reference of **Refill** across the TypeScript Express API ([api/](../api/)), React 19 + Vite frontend ([web/](../web/)), standalone Python ingestion & async reel worker ([worker/](../worker/)), MV3 Chrome Extension ([extension/](../extension/)), PostgreSQL + `pgvector` schema ([schema.prisma](../api/prisma/schema.prisma)), and GitHub Actions workflows ([scheduler.yml](../.github/workflows/scheduler.yml)).
 
 ---
 
 ## 1. System Architecture & Runtime Components
 
-Refill is a TypeScript/Node.js monorepo (`npm` workspaces: `api` and `web`) backed by PostgreSQL (Neon) via Prisma, paired with a React 19 + Vite frontend, a Telegram Bot integration, and an MV3 Chrome Extension.
+Refill splits real-time user workflows from batch crawling and heavy media capture:
+- **Express API ([api/src/index.ts](../api/src/index.ts)):** Cookie auth, workspace/profile management, read-only job discovery & NL search, `pgvector` hybrid matching, dual-model Apply Assistant, CV tailoring + deterministic verification/ATS checks, and Telegram webhook/polling.
+- **Python Worker ([worker/](../worker/)):** Scheduled India job crawling (`JobSpy`, direct ATS APIs, `Unstop`, public `Telegram` channels), deterministic regex + Groq/Gemini Flash-Lite enrichment, canonical deduplication, 768-dim `gemini-embedding-001` generation, and async `IngestionTask` (`yt-dlp`) reel extraction.
+- **Web SPA ([web/src/](../web/src/)) & Extension ([extension/](../extension/)):** Queue/Leads/Applied/Social dashboards, async reel polling, live LaTeX CV builder with ATS & claim checks, and floating application assistant.
 
 ```mermaid
 flowchart TB
@@ -17,40 +20,44 @@ flowchart TB
   end
 
   subgraph Schedulers
-    GHA[GitHub Actions scheduler.yml]
+    GHA_PY[GitHub Actions scheduler.yml - Python 3.12 Worker]
+    GHA_DIG[GitHub Actions scheduler.yml - Morning Digest 09:00 IST]
     KA[GitHub Actions keepalive.yml + In-process startKeepAlive]
   end
 
   subgraph API [Express API - api/src/index.ts]
     AUTH[/api/auth - Scrypt + Cookie Sessions/]
-    WORK[/api/workspace - Profile, Leads, CV, Bot/]
-    DISC[/api/discovery & /api/discovery/search/]
+    WORK[/api/workspace - Profile, Leads, Tasks, CV, Bot/]
+    DISC[/api/discovery - Read-Only + Filters & NL Search/]
     EXTAPI[/api/extension/profile & /answer-question/]
-    CRON[/api/cron/* - HMAC X-Cron-Secret/]
+    CRON[/api/cron/morning-digest - HMAC X-Cron-Secret/]
     TGR[/api/telegram/webhook & Long Polling/]
   end
 
-  subgraph Crawling [Job & Post Crawlers]
-    IN[India Boards: Naukri, Indeed IN, Unstop, Internshala, TimesJobs]
-    ATS[ATS & Remote: Greenhouse, Lever, Ashby, Himalayas, Remotive, Jobicy]
-    SOC[Post Reader: yt-dlp, oEmbed, Embed HTML, Bio Link Crawl, DuckDuckGo]
+  subgraph Worker [Python Worker - worker/]
+    CRAWL[Crawlers: JobSpy IN, Greenhouse/Lever/Ashby, Unstop, t.me/s/]
+    NORM[Deterministic Regex -> Groq llama-3.1-8b -> Gemini Flash-Lite]
+    DEDUP[Canonical SHA-256 Dedup & >30d Freshness Gate]
+    EMB[Gemini gemini-embedding-001 768-dim]
+    REEL[Async reel_worker.py - FOR UPDATE SKIP LOCKED + yt-dlp]
   end
 
-  subgraph AI [Dual-Model AI Layer]
-    GEM[Primary: Gemini 3.5 Flash Lite -> 3.1 Flash Lite]
-    SEC[Secondary Fallback: Groq Llama 3.1 8B / OpenRouter / Pollinations]
-    LOC[Deterministic Fast-Path & Local Resume Synthesizer]
+  subgraph AI [Express AI & Quality Layer]
+    GEM[Primary: Gemini Flash-Lite + Fallback: Groq/OpenRouter/Pollinations]
+    CVQ[Pure TS Verifier: cvVerifier.ts + atsChecker.ts]
   end
 
-  DB[(PostgreSQL / Neon via Prisma)]
+  DB[(PostgreSQL / Neon + pgvector HNSW)]
 
   WEB --> AUTH & WORK & DISC
   EXT --> EXTAPI
   TG <--> TGR
-  GHA --> CRON
+  GHA_PY --> Worker
+  GHA_DIG --> CRON
   KA --> API
-  WORK & DISC & TGR & CRON --> Crawling
-  WORK & EXTAPI & TGR --> AI
+  WORK --> AI
+  REEL --> DB
+  CRAWL --> NORM --> DEDUP --> EMB --> DB
   API <--> DB
 ```
 
@@ -59,172 +66,129 @@ flowchart TB
 ## 2. How the Application Works (End-to-End Flows)
 
 ### A. Authentication, Session & Security Model
-1. **Password & Cookie Sessions ([auth.ts](file:///C:/Me/Referfill/api/src/routes/auth.ts)):**
+1. **Password & Cookie Sessions ([auth.ts](../api/src/routes/auth.ts)):**
    - Passwords are hashed using Node's `crypto.scrypt` with a 16-byte random salt and verified with `timingSafeEqual`.
-   - Sessions store a SHA-256 hash of a 32-byte random hex token in PostgreSQL (`Session` table) and issue an `HttpOnly` cookie (`refill_session`, 7-day lifetime, `sameSite: 'none'` when `SESSION_CROSS_SITE=true`).
-2. **Origin & CSRF Guard ([index.ts](file:///C:/Me/Referfill/api/src/index.ts#L36-L45)):**
+   - Sessions store a SHA-256 hash of a 32-byte random hex token in PostgreSQL (`Session`) and issue an `HttpOnly` cookie (`refill_session`, 7-day lifetime, `sameSite: 'none'` when `SESSION_CROSS_SITE=true`).
+2. **Origin & CSRF Guard ([index.ts](../api/src/index.ts)):**
    - Mutating requests (`POST`/`PUT`/`PATCH`/`DELETE`) to `/api/auth/*` and `/api/workspace/*` require `X-Refill-Request: 1` and an `Origin` matching `CORS_ORIGIN`.
-3. **BYOK Secret Encryption ([crypto.ts](file:///C:/Me/Referfill/api/src/lib/crypto.ts)):**
-   - Personal Gemini API keys entered in **Integrations** are encrypted at rest with `AES-256-GCM` using `ENCRYPTION_KEY` (`base64(iv):base64(tag):base64(ciphertext)`), falling back to server `env.GEMINI_API_KEY` if unset.
-4. **Extension Bearer Tokens ([integrations.ts](file:///C:/Me/Referfill/api/src/routes/integrations.ts#L82-L126)):**
+3. **BYOK Secret Encryption ([crypto.ts](../api/src/lib/crypto.ts)):**
+   - Personal Gemini API keys entered in **Integrations** are encrypted at rest with `AES-256-GCM` using `ENCRYPTION_KEY`, falling back to server `env.GEMINI_API_KEY` if unset.
+4. **Extension Bearer Tokens ([integrations.ts](../api/src/routes/integrations.ts)):**
    - Generates a 64-hex token stored as SHA-256 (`User.extensionTokenHash`). Only Chrome extension origins (`chrome-extension://*`) are allowed via CORS on `/api/extension/*`.
-5. **Dual-Mode Telegram Transport ([lib/telegram.ts](file:///C:/Me/Referfill/api/src/lib/telegram.ts), [routes/telegram.ts](file:///C:/Me/Referfill/api/src/routes/telegram.ts)):**
-   - In production (`RENDER_EXTERNAL_URL` or `TELEGRAM_WEBHOOK_URL` set), automatically registers an HTTPS webhook with an HMAC-SHA256 deterministic or explicit `X-Telegram-Bot-Api-Secret-Token` and returns HTTP `200` immediately while processing messages asynchronously to avoid Telegram retry storms.
-   - Locally (when `TELEGRAM_POLLING` is enabled and no webhook origin is set), clears webhooks (`deleteWebhook`) and runs `getUpdates` long polling.
+5. **Dual-Mode Telegram Transport ([lib/telegram.ts](../api/src/lib/telegram.ts), [routes/telegram.ts](../api/src/routes/telegram.ts)):**
+   - In production (`RENDER_EXTERNAL_URL` or `TELEGRAM_WEBHOOK_URL` set), registers an HTTPS webhook with `X-Telegram-Bot-Api-Secret-Token` and responds `200` immediately while processing messages asynchronously.
+   - Locally (when `TELEGRAM_POLLING=true` and no webhook origin is set), deletes the webhook and runs `getUpdates` long polling.
 
-### B. Candidate Onboarding & Queue Matching
-1. **Resume Upload / Parse (`POST /api/workspace/profile` in [workspace.ts](file:///C:/Me/Referfill/api/src/routes/workspace.ts#L54-L65)):**
-   - Accepts PDF (`inlineData`), DOCX (`word/document.xml` extracted via `yauzl` + `saxes` with XXE `doctype` rejection), UTF-8 TXT ([uploads.ts](file:///C:/Me/Referfill/api/src/lib/uploads.ts)), or raw text (`<= 4 MB` / `<= 100k` chars).
-   - Gemini extracts structured `candidateSchema` fields (`fullName`, `email`, `phone`, `location`, links, `experienceLevel`, `yearsOfExperience`, `targetRoles`, `skills`, `workModes`, `projects`, `rawResumeText`).
-   - Triggers `syncUserQueue(userId)`.
-2. **Two-Stage Scoring & Queue Building ([matching.ts](file:///C:/Me/Referfill/api/src/lib/matching.ts), [aiMatching.ts](file:///C:/Me/Referfill/api/src/lib/aiMatching.ts), [queue.ts](file:///C:/Me/Referfill/api/src/lib/queue.ts)):**
-   - **Deterministic `rank()` (0–100):** Skills (`50 pts`, exact + adjacent tech aliases like `react <-> next`), Role alignment (`30 pts` + domain relevance gate capping unrelated roles like Sales/DevOps at `<= 42%`), Experience (`20 pts`), Work-mode penalty (`-15`).
-   - **Batched AI Refinement (`aiRankJobs`):** Sends top shortlisted candidates (`score >= 35` + user-saved leads, max `12` per batch) to Gemini for evidence-backed scoring (`45%` stack/projects, `30%` role alignment, `15%` experience, `10%` work mode/location). Falls back cleanly to deterministic scores on error.
-   - **90% India Curation Filter (`selectIndiaPreferredMix`):** Removes `FOREIGN`-only global listings (unless candidate profile targets a foreign location) and balances curated queue additions to up to `90%` India jobs (`INDIA_PREFERENCE_RATIO=0.9`), cleaning out any previously queued foreign-only rows on refresh.
-3. **Morning Queue Selection ([morningQueue.ts](file:///C:/Me/Referfill/api/src/lib/morningQueue.ts)):**
-   - Keeps all non-expired user-owned leads (`ownerId === userId`) regardless of score + up to **6** curated open matches (`matchScore >= 50`, `status = QUEUED`).
+### B. Candidate Onboarding, Profile Embeddings & `pgvector` Hybrid Matching
+1. **Resume Upload / Parse (`POST /api/workspace/profile` & `PUT /api/workspace/profile` in [workspace.ts](../api/src/routes/workspace.ts)):**
+   - Accepts PDF (`inlineData`), DOCX (`word/document.xml` parsed with `yauzl` + `saxes` rejecting `doctype`), UTF-8 TXT ([uploads.ts](../api/src/lib/uploads.ts)), or raw text (`<= 4 MB` / `<= 100k` chars).
+   - Generates a 768-dimensional embedding via `gemini-embedding-001` ([embeddings.ts](../api/src/lib/embeddings.ts)) from canonical roles, level, experience years, skills, work modes, location, and projects, persisting it into `CandidateProfile.embedding` (`vector(768)`).
+   - Triggers `syncUserQueue(userId)` immediately against the updated embedding.
+2. **Two-Stage Hybrid Queue Matching ([queue.ts](../api/src/lib/queue.ts), [matching.ts](../api/src/lib/matching.ts), [aiMatching.ts](../api/src/lib/aiMatching.ts)):**
+   - **Stage 1 (`pgvector` SQL Hybrid Shortlist):** When `CandidateProfile.embedding` exists, queries open `JobLead` rows ordered by cosine distance (`embedding <=> $1::vector`), enforcing `isIndiaEligible` preference, strict experience overlap (`minYearsExp <= years + 1.0` and `maxYearsExp >= years - 2.0`), and 30-day freshness (`postedAt >= NOW() - INTERVAL '30 days'`). Falls back to deterministic `rank()` if no embedding is stored yet.
+   - **Stage 2 (`aiRankJobs`):** Sends only the top 15 shortlisted candidates into Gemini batch reranking (`45%` stack/projects, `30%` role alignment, `15%` experience, `10%` work mode/location), cutting LLM volume while eliminating senior/fresher mismatches.
+   - **90% India Curation Filter ([indiaPreference.ts](../api/src/lib/indiaPreference.ts)):** Drops `FOREIGN`-only global listings (unless the candidate profile targets a non-India region) and preserves up to 90% India jobs (`INDIA_PREFERENCE_RATIO=0.9`).
+3. **Morning Queue Selection ([morningQueue.ts](../api/src/lib/morningQueue.ts)):**
+   - Retains all non-expired user-owned leads (`ownerId === userId`) regardless of score + up to **6** curated open matches (`matchScore >= 50`, `status = QUEUED`).
 
-### C. Social / Reel Capture & Separate Apply-URL Mapping
-1. **Capture Entry Points:** Web **Add lead** (`POST /api/workspace/leads`), **Re-extract AI** (`POST /api/workspace/leads/:id/reextract`), or Telegram forwarded links/text/MP4/images ([capture.ts](file:///C:/Me/Referfill/api/src/lib/capture.ts)).
-2. **Content Expansion (`expandSourceContent` -> `fetchPublicPostContent` in [publicPost.ts](file:///C:/Me/Referfill/api/src/lib/publicPost.ts)):**
-   - Canonicalizes IG tracking parameters (`igsh`, `igshid`, `lqvp`, `/reels/` -> `/reel/`), enforces `isSafePublicUrl` (blocking private/loopback/metadata IPs), loads Node's OS CA certificates (`ensureSystemTrustStore`), and runs an extraction waterfall:
-     1) Instagram `/api/v1/oembed/`
-     2) Neutral-header & browser-header HTML/embed scraping (`/embed/captioned/` for Instagram, widget HTML for `t.me`, OpenGraph + JSON-LD + `video_versions`)
-     3) `yt-dlp` subprocess (`python -c` with optional `truststore` and `INSTAGRAM_SESSION_ID`) downloading caption + short video (`<= 12 MB` `ftyp` MP4) as inline media for Gemini
-     4) `crawlExternalCaptionUrls`: unwraps `l.instagram.com/?u=` and crawls linked bio/Linktree pages + extracts `<a href>` anchor links
-   - If direct expansion finds nothing, falls back to Gemini `url_context` (`extractFromUrl` in [gemini.ts](file:///C:/Me/Referfill/api/src/lib/gemini.ts#L343-L407)), and if AI is offline/quota-limited, uses `fallbackLeadFromSource`.
-3. **Strict `applyUrl` vs `sourceUrl` Separation (`resolveApplyUrl`):**
-   - `isSocialPostUrl` / `isSharedPostUrl` block Instagram, Telegram, LinkedIn feed/posts (`/posts/`, `/feed/`, `/pulse/`), X/Twitter, Facebook, YouTube, TikTok, and Reddit URLs from entering `applyUrl` (while allowing `linkedin.com/jobs/...` and ATS/career portals).
-   - Missing `applyUrl` waterfall: checks caption/crawled bio links (`pickBestExternalApplyUrl`) -> matches `OPEN` company/role in DB -> queries DuckDuckGo HTML (`searchApplyUrlCandidates`) -> asks Gemini to pick a verified ATS/career link without fabricating URLs.
-   - `jobDetails.ts` sanitizes legacy social `applyUrl`s on read and exposes `sharedContent` for the UI **Shared post** / **Shared content** actions.
+### C. Async Social / Reel Extraction Queue & Separate Apply-URL Mapping
+1. **Non-Blocking Express Capture ([capture.ts](../api/src/lib/capture.ts), [workspace.ts](../api/src/routes/workspace.ts), [telegram.ts](../api/src/routes/telegram.ts)):**
+   - Express never spawns `python -c yt-dlp` (`enableYtDlp: false`).
+   - When a submitted URL is a heavy social/video link (`instagram.com`, `instagr.am`, `tiktok.com`, `youtube.com`, `youtu.be`) with short or missing caption text (<80 chars), `POST /api/workspace/leads` inserts an `IngestionTask` row (`status = 'PENDING'`, `taskType = 'REEL_EXTRACT'`) and returns **HTTP `202`** (`{ taskId, status: "PROCESSING" }`).
+   - Web UI ([Personal.tsx](../web/src/Personal.tsx)) polls `GET /api/workspace/tasks/:id` every 3s until `COMPLETED` or `FAILED` and refreshes leads automatically.
+2. **Async Python Reel Worker ([reel_worker.py](../worker/reel_worker.py)):**
+   - Claims queued tasks atomically with `SELECT ... FROM "IngestionTask" WHERE status = 'PENDING' AND attempts < max_attempts ORDER BY created_at ASC FOR UPDATE SKIP LOCKED LIMIT 1`.
+   - Downloads short MP4 (`<= 12 MB`) + captions via `yt-dlp`, crawls caption/bio URLs, runs multimodal Gemini (`video/mp4` + caption) or Groq fallback, resolves/unwraps the clean external `applyUrl`, embeds with `gemini-embedding-001`, upserts the user-owned `JobLead` + `QueueItem`, and marks the task `COMPLETED`.
+3. **Strict `applyUrl` vs `sourceUrl` Separation ([publicPost.ts](../api/src/lib/publicPost.ts), [jobDetails.ts](../api/src/lib/jobDetails.ts)):**
+   - `isSocialPostUrl` / `isSharedPostUrl` prevent `instagram.com`, `t.me`, LinkedIn feed/posts (`/posts/`, `/feed/`, `/pulse/`), `x.com`, `youtube.com`, `tiktok.com`, or `reddit.com` links from entering `applyUrl`.
 
 ### D. Dual-Model Form Application Assistant Bot
-Implemented across **three entry points** sharing `answerApplicationQuestion` ([applyAssistant.ts](file:///C:/Me/Referfill/api/src/lib/applyAssistant.ts)):
-- **Web Floating Widget (`ApplyBotWidget.tsx`):** Bottom-right drawer in signed-in workspaces allowing role context selection, tone (`Concise`, `STAR`, `Technical`), character limit, and 1-click copy.
-- **Chrome Extension MV3 (`extension/`):** Isolated Shadow DOM widget on Greenhouse, Lever, Ashby, Workday, Naukri, Indeed India, Internshala, Unstop, Wellfound, and Google Forms (`content.js` scans form fields & injects approved text safely; `background.js` proxies `/api/extension/answer-question`).
-- **Telegram (`/ask <question>`):** Replies directly inside the user's linked Telegram chat.
-- **Execution & Failover Order:**
-  1. **Deterministic Fast-Path (`profile-direct`):** Identity, URLs, city, and total years of experience answered directly with `0` API calls.
-  2. **Model 1 — Gemini (`gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`):** Structured JSON output grounded in `CandidateProfile` + matched `JobLead`.
-  3. **Model 2 — Lightweight Free Fallback ([lightweightLlm.ts](file:///C:/Me/Referfill/api/src/lib/lightweightLlm.ts)):** Invoked on any Gemini failure (unconfigured, quota `429`, location `400`, `5xx`), trying `FALLBACK_LLM_URL` -> **Groq `llama-3.1-8b-instant`** (`GROQ_API_KEY`) -> **OpenRouter `meta-llama/llama-3.1-8b-instruct:free`** (`OPENROUTER_API_KEY`) -> **Pollinations `openai-fast`** (`ENABLE_FREE_POLLINATIONS_FALLBACK=true`, with email/phone scrubbed via `redactContactPii`).
-  4. **Local Safety Net (`resume-local`):** Synthesizes an editable template grounded in resume skills/projects and flags unverified facts (`missingFacts` / `confidence: 'NEEDS_INPUT'`).
+Shared across **Web Floating Widget** ([ApplyBotWidget.tsx](../web/src/ApplyBotWidget.tsx)), **Chrome Extension MV3** ([extension/content.js](../extension/content.js)), and **Telegram `/ask`** using `answerApplicationQuestion` ([applyAssistant.ts](../api/src/lib/applyAssistant.ts)):
+1. **Deterministic Fast-Path (`profile-direct`):** Identity, URLs, city, and experience answered directly (`0` LLM calls).
+2. **Model 1 — Gemini (`gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`)**.
+3. **Model 2 — Lightweight Fallback ([lightweightLlm.ts](../api/src/lib/lightweightLlm.ts)):** Fails over through `FALLBACK_LLM_URL` -> Groq `llama-3.1-8b-instant` -> OpenRouter -> Pollinations (with PII redacted).
+4. **Local Safety Net (`resume-local`):** Editable template flagging missing facts (`confidence: 'NEEDS_INPUT'`).
 
-### E. Tailored CV & LaTeX Builder
-- `POST /api/workspace/cv` ([workspace.ts](file:///C:/Me/Referfill/api/src/routes/workspace.ts#L149-L194)) strips placeholders/nulls from the candidate profile, attaches optional target job details, and prompts Gemini to return tailored plain-text + structured CV JSON plus `changelog` (`added`, `modified`, `omitted`) and optional `suggestions`.
-- Frontend [CvBuilder.tsx](file:///C:/Me/Referfill/web/src/CvBuilder.tsx) + [cvTemplates.ts](file:///C:/Me/Referfill/web/src/cvTemplates.ts) renders live ATS previews and generates downloadable/printable `.tex` (`classic`, `acm`, `modern` templates) and `.txt` outputs.
+### E. Tailored CV Builder, Canonical Verifier & ATS Parseability Checker
+1. **Generation & Canonical Verification (`POST /api/workspace/cv` in [workspace.ts](../api/src/routes/workspace.ts) + [cvVerifier.ts](../api/src/lib/cvVerifier.ts)):**
+   - Strips placeholders/nulls, generates tailored plain-text + structured CV + `changelog` via Gemini.
+   - Pure TypeScript verifier compares every `Experience` (`company`, `roleTitle`, `dateRange`), `Education` (`institution`, `degree`), and `yearsOfExperience` claim against canonical `CandidateProfile` / `rawResumeText` (`ERROR` violations trigger 1 automatic corrective retry prompt listing exact violations).
+   - Skills introduced purely for JD tailoring without backing in the candidate's profile/projects are surfaced cleanly as `UNVERIFIED_SKILL` (`WARN`).
+2. **Plain-Code ATS Parseability Checker ([atsChecker.ts](../api/src/lib/atsChecker.ts)):**
+   - Runs zero-LLM static checks against structured CV, plain text, and canonical LaTeX (`buildCanonicalLatexPreview`): contact info visibility (catching `\fancyhead` traps), balanced braces `{}` & escaped LaTeX specials (`%`, `&`, `#`, `_`, `$`), single-column reading order (flagging `\begin{multicols}`, side-by-side minipages, tabular bullets), standard headings, bullet length (`<= 35` words), and deterministic JD keyword match %.
+   - Surfaced directly in [CvBuilder.tsx](../web/src/CvBuilder.tsx) alongside live `.tex` (`classic`, `acm`, `modern` in [cvTemplates.ts](../web/src/cvTemplates.ts)) preview and export.
 
 ---
 
-## 3. Where Data Crawling Happens (Sources, Endpoints & Schedules)
+## 3. Data Crawling Architecture (`worker/` + GitHub Actions)
 
 ### A. Ingestion Triggers & Cadence
 
 | Trigger | Schedule / Condition | Entry Point | Scope |
 | --- | --- | --- | --- |
-| **Full Nightly Crawl** | Daily `30 17 * * *` UTC (`23:00 IST`) via [scheduler.yml](file:///C:/Me/Referfill/.github/workflows/scheduler.yml) | `POST /api/cron/nightly-crawl` ([cron.ts](file:///C:/Me/Referfill/api/src/routes/cron.ts)) | Crawls all enabled `boards()` (`indiaBoards()` + Greenhouse + Lever + Ashby + Himalayas + Remotive), runs `verifyLinks()`, updates queues/drafts via `prepareQueues()`, prunes 7-day-old `TelegramUpdate` rows. |
-| **Frequent India Board Refresh** | Every 6h (`20 5,11,23 * * *` UTC + nightly run) via [scheduler.yml](file:///C:/Me/Referfill/.github/workflows/scheduler.yml) | `POST /api/cron/fresh-crawl` ([cron.ts](file:///C:/Me/Referfill/api/src/routes/cron.ts#L62-L65)) | Runs `refreshFreshIndiaBoards()` across fast-updating India job sites (Naukri, Indeed India, Unstop, Internshala, TimesJobs, Jobicy India). |
-| **Auto Stale-Feed Refresh** | Background trigger when `GET /api/discovery` runs and newest India scrape > `4h` old (10m cooldown) | `maybeRefreshStaleIndiaBoards()` ([discovery.ts](file:///C:/Me/Referfill/api/src/lib/discovery.ts#L106-L132)) | Refreshes `indiaBoards()` asynchronously without blocking the user's request. |
-| **Live On-Demand Web Crawl** | When **Open roles** search (`POST /api/discovery/search`) finds no DB match or user clicks **Crawl web too** (`forceWeb: true`) | `crawlWebJobs()` ([nlSearch.ts](file:///C:/Me/Referfill/api/src/lib/nlSearch.ts#L597-L625)) | Queries live India boards + Himalayas + Jobicy + Remotive + optional Gemini web search in parallel, applying the 90/10 India preference mix. |
-| **Morning Digest Dispatch** | Every 15m (`30 3 * * *`, `0,15,45 * * * *`, & `30 0-2,4-16,18-23 * * *`) via [scheduler.yml](file:///C:/Me/Referfill/.github/workflows/scheduler.yml) | `POST /api/cron/morning-digest` -> `digests()` | Sends top 3 queued roles via Telegram after a user's `digestTimeIst` (IST). |
-| **Keep-Alive Pings** | Every 12m via [keepalive.yml](file:///C:/Me/Referfill/.github/workflows/keepalive.yml) & every 14m in-process `startKeepAlive()` | `GET /healthz` ([index.ts](file:///C:/Me/Referfill/api/src/index.ts#L92-L108)) | Prevents Render free-tier 15-minute inactivity sleep. |
+| **Telegram Channel Crawl** | Every 3h (`0 */3 * * *`) via [scheduler.yml](../.github/workflows/scheduler.yml) | `python -m worker.cli crawl --profile=telegram` | Incremental scrape of configured public `https://t.me/s/<channel>` channels tracked via `CrawlWatermark`, pre-LLM spam filtering, external apply-link unwrapping, LLM normalization, and 768-dim embeddings. |
+| **Fresh India Crawl** | Every 6h (`20 5,11,17,23 * * *`) via [scheduler.yml](../.github/workflows/scheduler.yml) | `python -m worker.cli crawl --profile=fresh-india` | Python `JobSpy` India (Naukri, Indeed India, LinkedIn; Glassdoor with `PROXY_URLS`), Unstop JSON API, priority Indian ATS boards, Telegram channels. |
+| **Full Nightly Crawl** | Daily `30 17 * * *` (`23:00 IST`) via [scheduler.yml](../.github/workflows/scheduler.yml) | `python -m worker.cli crawl --profile=full` | All curated Greenhouse/Lever/Ashby slugs in [indian_ats_companies.json](../worker/config/indian_ats_companies.json), extended `JobSpy` (72h window), Unstop, Telegram, plus >30d expired job pruning and missing embedding backfill. |
+| **Morning Digest** | Daily `30 3 * * *` (`09:00 IST`) via [scheduler.yml](../.github/workflows/scheduler.yml) | `POST /api/cron/morning-digest` ([cron.ts](../api/src/routes/cron.ts)) | Lightweight Telegram digest delivery from queued DB matches. (`/api/cron/nightly-crawl` and `/fresh-crawl` return `410 Gone`.) |
+| **Keep-Alive Pings** | Every 12m ([keepalive.yml](../.github/workflows/keepalive.yml)) & 14m in-process `startKeepAlive()` | `GET /healthz` ([index.ts](../api/src/index.ts)) | Keeps Express API warm without running heavy crawlers inside Node. |
+| **Read-Only Discovery & On-Demand NL Search** | `GET /api/discovery` & `POST /api/discovery/search` | [index.ts](../api/src/index.ts), [nlSearch.ts](../api/src/lib/nlSearch.ts) | `GET /api/discovery` is strictly read-only with filters (`experienceLevel`, `minExp`, `maxExp`, `indiaOnly`, `workMode`, `source`). Explicit web search requests (`forceWeb: true`) can still query live boards via `crawlWebJobs()`. |
 
-### B. Job Board & Social Source Registry
+### B. Worker Modules & Sources (`worker/`)
 
-| Source (`attribution` / `boardKey`) | Module | Protocol / URLs Used | Filtering & Freshness Behavior |
-| --- | --- | --- | --- |
-| **Naukri** (`naukri`) | [indiaBoards.ts](file:///C:/Me/Referfill/api/src/scrapers/indiaBoards.ts#L148-L201) | `GET naukri.com/jobapi/v3/search?...&location=india&sort=f`; on HTTP 403/429/503 or challenge, falls back to DuckDuckGo HTML / Bing RSS (`site:naukri.com/job-listings`) via [boardHelpers.ts](file:///C:/Me/Referfill/api/src/scrapers/boardHelpers.ts). | Sorted by freshness (`sort=f`), iterates `INDIA_JOB_QUERIES` (`software engineer`, `react developer`, `backend developer`, `full stack developer`, `data analyst`). |
-| **Indeed India** (`indeed-india`) | [indiaBoards.ts](file:///C:/Me/Referfill/api/src/scrapers/indiaBoards.ts#L203-L239) | `GET in.indeed.com/rss?q=...&l=India&sort=date&fromage=7`; indexed search fallback (`site:in.indeed.com/viewjob OR site:in.indeed.com/jobs`) if challenged. | Last 7 days, sorted by date (`sort=date`). |
-| **Unstop** (`unstop`) | [indiaBoards.ts](file:///C:/Me/Referfill/api/src/scrapers/indiaBoards.ts#L241-L320) | `GET unstop.com/api/public/opportunity/search-result?opportunity=jobs&per_page=20&oppstatus=open` & `opportunity=internships`. | Unauthenticated JSON REST API; drops expired `end_date` listings. |
-| **Internshala** (`internshala`) | [indiaBoards.ts](file:///C:/Me/Referfill/api/src/scrapers/indiaBoards.ts#L322-L387) | `GET internshala.com/jobs/` & `/internships/` (plus `/jobs/keywords-<slug>/` during live search). | Parses server-rendered `.individual_internship` blocks (no headless browser required). |
-| **TimesJobs** (`timesjobs`) | [indiaBoards.ts](file:///C:/Me/Referfill/api/src/scrapers/indiaBoards.ts#L389-L433) | `GET timesjobs.com/candidate/job-search.html?txtKeywords=...&txtLocation=India&sequence=1&startPage=1`. | Parses server-rendered `li.job-bx` blocks. |
-| **Jobicy India** (`jobicy-india`) | [remote.ts](file:///C:/Me/Referfill/api/src/scrapers/remote.ts#L18-L32) / [nlSearch.ts](file:///C:/Me/Referfill/api/src/lib/nlSearch.ts) | `GET jobicy.com/api/v2/remote-jobs?count=40&geo=india` | India-filtered remote tech roles. |
-| **Himalayas** (`himalayas`) | [remote.ts](file:///C:/Me/Referfill/api/src/scrapers/remote.ts#L3-L10) | `GET himalayas.app/jobs/api/search?country=IN&sort=recent&page=1` | Keeps non-expired `India`/`IN`/`Worldwide`; live status rechecked in `verifyLinks()`. |
-| **Remotive** (`remotive`) | [remote.ts](file:///C:/Me/Referfill/api/src/scrapers/remote.ts#L11-L17) | `GET remotive.com/api/remote-jobs` | Keeps `India`/`Worldwide`/`Anywhere` excluding explicit exclusion restrictions. |
-| **Greenhouse** (`greenhouse/<slug>`) | [ats.ts](file:///C:/Me/Referfill/api/src/scrapers/ats.ts#L3-L9) | `GET boards-api.greenhouse.io/v1/boards/{company}/jobs?content=true` | Default slugs `groww,gitlab`; foreign-only locations dropped on `refreshBoard()`. |
-| **Lever** (`lever/<slug>`) | [ats.ts](file:///C:/Me/Referfill/api/src/scrapers/ats.ts#L10-L16) | `GET api.lever.co/v0/postings/{company}?mode=json` | Default slug `meesho`; salary range & workplace mode preserved. |
-| **Ashby** (`ashby/<slug>`) | [ats.ts](file:///C:/Me/Referfill/api/src/scrapers/ats.ts#L17-L23) | `GET api.ashbyhq.com/posting-api/job-board/{company}?includeCompensation=true` | Default slugs `linear,perplexity`; unlisted jobs excluded; foreign-only roles filtered out during ingestion. |
-| **Arbeitnow** (live search only) | [nlSearch.ts](file:///C:/Me/Referfill/api/src/lib/nlSearch.ts#L486-L522) | `GET arbeitnow.com/api/job-board-api` | Enabled only when the search query explicitly requests a non-India location (e.g., Europe/Germany). |
-| **Social Posts & Apply Links** | [publicPost.ts](file:///C:/Me/Referfill/api/src/lib/publicPost.ts) | IG oEmbed, `/embed/captioned/`, `yt-dlp`, Telegram `t.me`, bio pages, `html.duckduckgo.com/html/` | SSRF-checked via `isSafePublicUrl`; 6-hop redirect validation. |
-
-### C. Region Preference (`INDIA_PREFERENCE_RATIO = 0.9`)
-- **Classifier (`classifyJobRegion` in [indiaPreference.ts](file:///C:/Me/Referfill/api/src/lib/indiaPreference.ts)):** Classifies each role into `INDIA`, `GLOBAL_ELIGIBLE`, or `FOREIGN` using city/hub names (`Bengaluru`, `Mumbai`, `Delhi NCR`, `Gurugram`, `Noida`, `Hyderabad`, `Pune`, `Chennai`, etc.), India boards/hosts, `INR`/`LPA`/`IST`, `, IN` (disambiguating US `"Indianapolis, IN"`), and exclusion phrases (`"Worldwide excluding India"`, `"US only"`).
-- **Balancing (`selectIndiaPreferredMix`):** Applied in:
-  1. `refreshBoard` ([discovery.ts](file:///C:/Me/Referfill/api/src/lib/discovery.ts)) — drops `FOREIGN`-only rows on ingestion and caps global remote rows per board.
-  2. `GET /api/discovery` ([index.ts](file:///C:/Me/Referfill/api/src/index.ts)) — orders newest scrapes first (`scrapedAt desc, createdAt desc`) and interleaves ~9 India items per 1 global remote item (`<= 10%` non-India).
-  3. `GET /api/workspace/leads`, `syncUserQueue`, `prepareQueues` ([workspace.ts](file:///C:/Me/Referfill/api/src/routes/workspace.ts), [queue.ts](file:///C:/Me/Referfill/api/src/lib/queue.ts)) — filters out stale `FOREIGN` curated rows and preserves 90/10 mix unless user's `profile.location` targets a foreign region.
-  4. `rankCandidates` ([nlSearch.ts](file:///C:/Me/Referfill/api/src/lib/nlSearch.ts)) — maintains 90% India preference on general queries while honoring explicit foreign location queries (e.g., `"Berlin"`).
+| Component | Path | Responsibility |
+| --- | --- | --- |
+| **CLI Entry** | [cli.py](../worker/cli.py) | `python -m worker.cli crawl --profile=fresh-india\|full\|telegram\|ats [--dry-run]` and `reel-worker [--once]` |
+| **JobSpy Crawler** | [jobspy_crawler.py](../worker/crawlers/jobspy_crawler.py) | Wraps `python-jobspy` across Naukri, Indeed India (`country_indeed="India"`), LinkedIn, optional Glassdoor (`PROXY_URLS`), rotating queries & cities from [queries_india.json](../worker/config/queries_india.json) |
+| **Direct ATS Crawler** | [ats_crawler.py](../worker/crawlers/ats_crawler.py) | Fetches Greenhouse, Lever, and Ashby JSON APIs for curated India-hiring companies in [indian_ats_companies.json](../worker/config/indian_ats_companies.json), filtering to India / APAC / Remote-India locations |
+| **Unstop Crawler** | [unstop_crawler.py](../worker/crawlers/unstop_crawler.py) | Paginates `unstop.com/api/public/opportunity/search-result` (`jobs` + `internships`), normalizes batch years & fresher eligibility |
+| **Telegram Crawler** | [telegram_crawler.py](../worker/crawlers/telegram_crawler.py) | Scrapes `https://t.me/s/<channel>` configured in [telegram_channels.json](../worker/config/telegram_channels.json), respects `CrawlWatermark.lastCursor`, filters referral/course spam, unwraps tracking links (`bit.ly`/`tinyurl`/`lnkd.in`), separates `sourceUrl` (`t.me`) from `applyUrl` |
+| **Deterministic Parser** | [deterministic_parser.py](../worker/pipeline/deterministic_parser.py) | Regex extraction of `minYearsExp`/`maxYearsExp`, graduation batches, `LPA` salary ranges, India cities, work mode, experience level (`INTERN`..`STAFF`), canonical tech skills |
+| **LLM Enricher** | [llm_enricher.py](../worker/pipeline/llm_enricher.py) | Invoked when core metadata is missing or on `telegram:*` posts; Groq `llama-3.1-8b-instant` -> Gemini Flash-Lite fallback, `tenacity` backoff, capped by `MAX_LLM_ENRICH_PER_RUN` |
+| **Deduplication & Embeddings** | [dedup.py](../worker/pipeline/dedup.py), [embedder.py](../worker/pipeline/embedder.py), [runner.py](../worker/pipeline/runner.py), [db.py](../worker/db.py) | SHA-256 `(company\|normalized_role\|city_bucket)` dedup, >30d stale filter, direct ATS URL preference, `gemini-embedding-001` (768-dim) batching, `psycopg3` + `pgvector` upsert |
+| **Async Reel Worker** | [reel_worker.py](../worker/reel_worker.py), [Dockerfile](../worker/Dockerfile) | `FOR UPDATE SKIP LOCKED` consumer for `IngestionTask` (`yt-dlp`, caption link crawling, Gemini multimodal extraction, embedding, user lead upsert) |
 
 ---
 
-## 4. Complete Inventory of Modules, Database Tables & UI Views
+## 4. Database Schema, Backend & Frontend Modules
 
-### A. Database Schema ([schema.prisma](file:///C:/Me/Referfill/api/prisma/schema.prisma))
-Migrations in `api/prisma/migrations/`: `20261204000100_phase3`, `20261204000200_discovery_integrations`, `20261207000100_job_details`.
+### A. Database Schema ([schema.prisma](../api/prisma/schema.prisma))
+Migrations in [api/prisma/migrations/](../api/prisma/migrations/): `20261204000100_phase3`, `20261204000200_discovery_integrations`, `20261207000100_job_details`, and `20261209000100_python_worker_pgvector` (`CREATE EXTENSION IF NOT EXISTS vector`).
 
 | Model | Purpose & Key Columns |
 | --- | --- |
-| `User` | Account credentials (`email`, `passwordHash`), BYOK Gemini (`geminiApiKeyEnc`, `geminiKeyLast4`), Telegram pairing (`telegramChatId`, `telegramLinkCode`, `digestEnabled`, `digestTimeIst`, `lastDigestDay`), and extension bearer hash (`extensionTokenHash`). |
+| `User` | Credentials (`email`, `passwordHash`), encrypted BYOK Gemini (`geminiApiKeyEnc`), Telegram pairing (`telegramChatId`, `digestTimeIst`), `extensionTokenHash`. |
 | `Session` | Active cookie sessions (`tokenHash`, `userId`, `expiresAt`). |
-| `CandidateProfile` | Parsed candidate attributes (`fullName`, `email`, `phone`, `location`, `linkedinUrl`, `githubUrl`, `portfolioUrl`, `experienceLevel`, `yearsOfExperience`, `targetRoles`, `skills`, `workModes`, `rawResumeText`, `resumeFileName`, `parsedJson`). |
-| `JobLead` | Global curated jobs (`ownerId: null`, `scopeKey: 'global'`) and user-captured social/manual leads (`ownerId: userId`, `scopeKey: userId`), deduplicated via unique `(scopeKey, dedupeKey)` SHA-256 hash (`leadKey.ts`), tracking `sourceType`, `boardKey`, `attribution`, `sourceUrl`, `applyUrl`, `rawSourceText`, `linkStatus` (`OPEN`/`EXPIRED`/`UNKNOWN`), `scrapedAt`, `lastVerifiedAt`. |
-| `QueueItem` | Per-user pipeline link between `User` and `JobLead` storing `matchScore`, `matchReason`, `status` (`QUEUED`, `APPLIED`, `SKIPPED`, `SNOOZED`), `snoozedUntil`, `appliedAt`, `coldEmailSubject`, `coldEmailBody`, `referralDmBody`. |
-| `CronRun` | Advisory concurrency lock (`runningKey` unique per `NIGHTLY_CRAWL` / `MORNING_DIGEST`), run counters (`itemsProcessed`, `itemsCreated`), and `errorSummary`. |
-| `TelegramUpdate` | Idempotency ledger (`id`, `claimedAt`, `completed`, `replyText`) preventing duplicate Telegram processing across retries. |
+| `CandidateProfile` | Parsed resume profile + `embedding vector(768)` + `ExperienceLevel` (`INTERN`, `FRESHER`, `JUNIOR`, `MID`, `SENIOR`, `STAFF`, `UNKNOWN`). |
+| `JobLead` | Canonical job opportunities (`scopeKey: 'global'` or `userId`), `dedupeKey`, `dedupHash`, `normalizedRole`, `minYearsExp`, `maxYearsExp`, `isIndiaEligible`, `indiaCities`, `salaryMinLpa`, `salaryMaxLpa`, `postedAt`, `lastSeenAt`, `sourceChannel`, `secondarySources`, `embedding vector(768)` with HNSW cosine index. |
+| `QueueItem` | Per-user queued/applied/snoozed/skipped match scores, reasons, outreach drafts. |
+| `CrawlWatermark` | Incremental `lastCursor` integer per channel (`telegram:<channel>`) to avoid re-processing old Telegram posts. |
+| `IngestionTask` | Postgres-backed async task queue (`status: PENDING\|PROCESSING\|COMPLETED\|FAILED`, `payload`, `attempts`, `maxAttempts`, `resultLeadId`, `errorMessage`). |
+| `CronRun` / `TelegramUpdate` | Digest run locking and Telegram update idempotency ledger. |
 
-### B. Backend Routes & Utilities (`api/src/`)
-- **Entry & Config:** [index.ts](file:///C:/Me/Referfill/api/src/index.ts), [env.ts](file:///C:/Me/Referfill/api/src/config/env.ts), [cronAuth.ts](file:///C:/Me/Referfill/api/src/middleware/cronAuth.ts), [errorHandler.ts](file:///C:/Me/Referfill/api/src/middleware/errorHandler.ts), [prisma.ts](file:///C:/Me/Referfill/api/src/lib/prisma.ts)
-- **Routes:** [auth.ts](file:///C:/Me/Referfill/api/src/routes/auth.ts), [workspace.ts](file:///C:/Me/Referfill/api/src/routes/workspace.ts), [integrations.ts](file:///C:/Me/Referfill/api/src/routes/integrations.ts), [telegram.ts](file:///C:/Me/Referfill/api/src/routes/telegram.ts), [cron.ts](file:///C:/Me/Referfill/api/src/routes/cron.ts), [health.ts](file:///C:/Me/Referfill/api/src/routes/health.ts)
-- **Core Libraries:**
-  - AI & Extraction: [gemini.ts](file:///C:/Me/Referfill/api/src/lib/gemini.ts), [lightweightLlm.ts](file:///C:/Me/Referfill/api/src/lib/lightweightLlm.ts), [applyAssistant.ts](file:///C:/Me/Referfill/api/src/lib/applyAssistant.ts), [llmJson.ts](file:///C:/Me/Referfill/api/src/lib/llmJson.ts), [capture.ts](file:///C:/Me/Referfill/api/src/lib/capture.ts), [publicPost.ts](file:///C:/Me/Referfill/api/src/lib/publicPost.ts)
-  - Discovery, Search & Matching: [discovery.ts](file:///C:/Me/Referfill/api/src/lib/discovery.ts), [indiaPreference.ts](file:///C:/Me/Referfill/api/src/lib/indiaPreference.ts), [nlSearch.ts](file:///C:/Me/Referfill/api/src/lib/nlSearch.ts), [matching.ts](file:///C:/Me/Referfill/api/src/lib/matching.ts), [aiMatching.ts](file:///C:/Me/Referfill/api/src/lib/aiMatching.ts), [queue.ts](file:///C:/Me/Referfill/api/src/lib/queue.ts), [morningQueue.ts](file:///C:/Me/Referfill/api/src/lib/morningQueue.ts), [jobDetails.ts](file:///C:/Me/Referfill/api/src/lib/jobDetails.ts)
-  - Utilities: [crypto.ts](file:///C:/Me/Referfill/api/src/lib/crypto.ts), [leadKey.ts](file:///C:/Me/Referfill/api/src/lib/leadKey.ts), [uploads.ts](file:///C:/Me/Referfill/api/src/lib/uploads.ts), [lib/telegram.ts](file:///C:/Me/Referfill/api/src/lib/telegram.ts)
-- **Scrapers:** [shared.ts](file:///C:/Me/Referfill/api/src/scrapers/shared.ts), [boardHelpers.ts](file:///C:/Me/Referfill/api/src/scrapers/boardHelpers.ts), [ats.ts](file:///C:/Me/Referfill/api/src/scrapers/ats.ts), [remote.ts](file:///C:/Me/Referfill/api/src/scrapers/remote.ts), [indiaBoards.ts](file:///C:/Me/Referfill/api/src/scrapers/indiaBoards.ts)
+### B. Automated Test Coverage
 
-### C. Web Frontend (`web/src/`)
-
-| View / Component | Hash Routes | Key Functionality |
-| --- | --- | --- |
-| **Landing & Guest Demo** ([App.tsx](file:///C:/Me/Referfill/web/src/App.tsx), [demo.ts](file:///C:/Me/Referfill/web/src/demo.ts)) | `#`, `#queue`, `#leads`, `#applied`, `#profile`, `#integrations` | Interactive 6-job sample workspace persisted in `localStorage` with dark/light theme toggle, cards grid, detail modal, and dynamic SEO ([seo.ts](file:///C:/Me/Referfill/web/src/lib/seo.ts)). |
-| **Navigation** ([WorkspaceNav.tsx](file:///C:/Me/Referfill/web/src/WorkspaceNav.tsx)) | Shared across Demo & Account | Tabs: **Queue**, **Leads**, **Applied**, **Social leads** (signed-in), **Profile & Resume**, **Integrations**, **Open roles** (`#discover`). |
-| **Personal Workspace** ([Personal.tsx](file:///C:/Me/Referfill/web/src/Personal.tsx), [profile.css](file:///C:/Me/Referfill/web/src/profile.css)) | `#account/queue`, `#account/leads`, `#account/applied`, `#account/social`, `#account/profile`, `#account/integrations` | Login/Register, Resume upload & structured profile editor, Refresh matches, Add lead capture dialog, hosts floating **Apply Bot**. |
-| **Leads / Queue / Discovery Views** ([LiveLeads.tsx](file:///C:/Me/Referfill/web/src/LiveLeads.tsx), [JobFacts.tsx](file:///C:/Me/Referfill/web/src/JobFacts.tsx)) | Queue, Leads, Applied, Social, Open roles | Unified `.personal-leads` card grid (matched skills highlighted), filters (`Status`/`Source`/`Work mode`/`Experience`), natural-language search (`#discover`), **Shared post** / **Shared content** vs verified **Apply** actions, and `LeadDetailView` modal (`Details`, Outreach tabs, `Re-extract AI`, `Skip`, `Snooze 24h`, `Mark applied`). |
-| **Tailored CV Builder** ([CvBuilder.tsx](file:///C:/Me/Referfill/web/src/CvBuilder.tsx), [cvTemplates.ts](file:///C:/Me/Referfill/web/src/cvTemplates.ts)) | Embedded on cards, details, & profile | Generates tailored ATS CV, changelog & suggestions, interactive preview, plain-text editor, and LaTeX (`classic`, `acm`, `modern`) export/print. |
-| **Floating Apply Bot** ([ApplyBotWidget.tsx](file:///C:/Me/Referfill/web/src/ApplyBotWidget.tsx)) | Fixed bottom-right in workspace | Sends form questions + optional role context + tone + char cap to `POST /api/workspace/answer-question`, displaying model attribution (`Gemini` vs `Fallback`) and `missingFacts`. |
-| **Integrations** ([Connections.tsx](file:///C:/Me/Referfill/web/src/Connections.tsx)) | `#account/integrations` | Encrypted Gemini key management, Telegram 6-digit linking & webhook claim/retire, Extension pairing string generator, IST digest scheduler. |
-| **Shared UI Primitives** | — | [api.ts](file:///C:/Me/Referfill/web/src/lib/api.ts), [Dialog.tsx](file:///C:/Me/Referfill/web/src/Dialog.tsx), [Toast.tsx](file:///C:/Me/Referfill/web/src/Toast.tsx) (`popover="manual"` host), [index.css](file:///C:/Me/Referfill/web/src/index.css). |
-
-### D. Chrome Extension (`extension/`)
-- [manifest.json](file:///C:/Me/Referfill/extension/manifest.json), [background.js](file:///C:/Me/Referfill/extension/background.js), [content.js](file:///C:/Me/Referfill/extension/content.js), [popup.html](file:///C:/Me/Referfill/extension/popup.html), [popup.js](file:///C:/Me/Referfill/extension/popup.js).
-- Runs on Greenhouse, Lever, Ashby, Workday, Naukri, Indeed India, Internshala, Unstop, Wellfound, and Google Forms (`Shadow DOM` floating assistant + React/Vue/Angular native setter contact/question filler).
+- **API Unit Tests (`npm run build --prefix api && node --test api/test/*.test.mjs`):**
+  - [applyAssistant.test.mjs](../api/test/applyAssistant.test.mjs): fast-path, Gemini -> Groq failover, PII redaction, offline safety net.
+  - [cvQuality.test.mjs](../api/test/cvQuality.test.mjs): `verifyTailoredCv` (fabricated company/role/date/education/years & `UNVERIFIED_SKILL`), `checkAtsParseability` & `buildCanonicalLatexPreview` (header traps, LaTeX specials, multicolumn/tabular traps, bullet length, JD keywords), `shouldQueueAsyncExtraction` async routing, `buildCandidateEmbeddingText` / `toPgVectorLiteral`.
+  - [discovery.test.mjs](../api/test/discovery.test.mjs), [indiaPreference.test.mjs](../api/test/indiaPreference.test.mjs), [jobDetails.test.mjs](../api/test/jobDetails.test.mjs), [morningQueue.test.mjs](../api/test/morningQueue.test.mjs), [nlSearch.test.mjs](../api/test/nlSearch.test.mjs), [publicPost.test.mjs](../api/test/publicPost.test.mjs).
+- **Python Worker Unit Tests (`pytest worker/tests`):**
+  - [test_deterministic_parser.py](../worker/tests/test_deterministic_parser.py): regex experience ranges, batch-year fresher mapping, LPA parsing, India city & `STAFF` level mapping.
+  - [test_telegram_parser.py](../worker/tests/test_telegram_parser.py): `t.me/s/` HTML parsing, `CrawlWatermark` filtering, spam filtering, `sourceUrl` vs `applyUrl` separation.
+  - [test_dedup.py](../worker/tests/test_dedup.py): SHA-256 canonical hash normalization, >30d staleness filter, direct ATS URL preference on merge.
 
 ---
 
-## 5. Configuration Reference ([env.ts](file:///C:/Me/Referfill/api/src/config/env.ts) & [.env.example](file:///C:/Me/Referfill/.env.example))
+## 5. Configuration & Required Secrets Reference
 
-- **Core:** `PORT` (`4000`), `NODE_ENV`, `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `CORS_ORIGIN`, `SESSION_CROSS_SITE`, `JWT_SECRET`, `ENCRYPTION_KEY`, `CRON_SECRET`, `KEEP_ALIVE_ENABLED` (`true`).
-- **AI Primary & Fallback:** `GEMINI_MODEL` (`gemini-3.5-flash-lite`), `GEMINI_API_KEY`, `GROQ_API_KEY`, `GROQ_MODEL` (`llama-3.1-8b-instant`), `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (`meta-llama/llama-3.1-8b-instruct:free`), `FALLBACK_LLM_URL`, `FALLBACK_LLM_API_KEY`, `FALLBACK_LLM_MODEL`, `ENABLE_FREE_POLLINATIONS_FALLBACK` (`true`).
-- **Job Ingestion Flags:** `ENABLE_GREENHOUSE`, `ENABLE_LEVER`, `ENABLE_ASHBY`, `ENABLE_HIMALAYAS`, `ENABLE_REMOTIVE`, `ENABLE_NAUKRI`, `ENABLE_INDEED`, `ENABLE_UNSTOP`, `ENABLE_INTERNSHALA`, `ENABLE_TIMESJOBS`, `ENABLE_JOBICY`, `INDIA_PREFERENCE_RATIO` (`0.9`), `INDIA_JOB_QUERIES`, `GREENHOUSE_SLUGS` (`groww,gitlab`), `LEVER_SLUGS` (`meesho`), `ASHBY_SLUGS` (`linear,perplexity`).
-- **Telegram / Social:** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_WEBHOOK_URL`, `RENDER_EXTERNAL_URL`, `TELEGRAM_POLLING`, `INSTAGRAM_SESSION_ID`.
-
----
-
-## 6. Automated Test Coverage (`api/test/`)
-
-Run via `npm run build --prefix api && node --test api/test/*.test.mjs`:
-- [applyAssistant.test.mjs](file:///C:/Me/Referfill/api/test/applyAssistant.test.mjs): deterministic profile fast-path, Gemini -> Groq failover, PII scrubbing on unauthenticated fallback, `resume-local` offline safety net.
-- [discovery.test.mjs](file:///C:/Me/Referfill/api/test/discovery.test.mjs): `leadKey` dedupe normalization, Ashby, Himalayas, Remotive filters.
-- [indiaPreference.test.mjs](file:///C:/Me/Referfill/api/test/indiaPreference.test.mjs): `classifyJobRegion`, `selectIndiaPreferredMix` (90/10 math), Naukri JSON + 403 indexed fallback, Indeed RSS, Unstop JSON, Internshala HTML, TimesJobs HTML, Jobicy India.
-- [jobDetails.test.mjs](file:///C:/Me/Referfill/api/test/jobDetails.test.mjs): HTML entity decoding, compensation/experience extraction, `rank()` score calibration, `aiRankJobs` batching & fallback.
-- [morningQueue.test.mjs](file:///C:/Me/Referfill/api/test/morningQueue.test.mjs): `morningSelection` 6-curated limit + `eligibleQueueItems` Prisma predicate + `effectiveWebhookOrigin`/`effectiveWebhookSecret`.
-- [nlSearch.test.mjs](file:///C:/Me/Referfill/api/test/nlSearch.test.mjs): `parseNaturalQuery`, `scoreSearchMatch`, DB-first vs web-crawl fallback, 90% India default preference vs explicit foreign search.
-- [publicPost.test.mjs](file:///C:/Me/Referfill/api/test/publicPost.test.mjs): `isSafePublicUrl` SSRF blocking, Instagram HTML/JSON/yt-dlp/oEmbed parsing, `extractFromUrl` fallback, `isSharedPostUrl`, `pickBestExternalApplyUrl`, `parseDuckDuckGoResults`, `resolveApplyUrl`, social `applyUrl` sanitization in `jobDetails`.
-
----
-
-## 7. Next-Phase Planning Baseline (Current Constraints & Opportunities)
-
-1. **Candidate Screening Defaults Schema:** Adding `noticePeriodDays`, `currentCtc`, `expectedCtc`, `workAuthorization`, `willingToRelocate`, and a `ScreeningAnswer` memory table (see [FLOATING_APPLY_ASSISTANT_BOT_PLAN.md](file:///C:/Me/Referfill/docs/FLOATING_APPLY_ASSISTANT_BOT_PLAN.md)) eliminates `missingFacts` prompts on form questions without schema workarounds. *(Note: Neon pooled URLs can hit advisory-lock timeouts `P1002` during `prisma migrate deploy` — prefer direct `DATABASE_URL_UNPOOLED` for migrations or dedicated pre-deploy migration steps.)*
-2. **Global LLM Fallback Coverage:** Right now `lightweightLlm.ts` powers the Apply Assistant Bot; extending the same secondary fallback pattern to `aiMatching.ts`, `capture.ts`, and `workspace.ts /cv` can provide resilience if Gemini quotas exhaust workspace-wide.
-3. **Datacenter IP Resilience for Job Crawling:** Cloud hosts like Render often receive 403/bot-gates on direct Naukri JSON and Indeed RSS requests (hence the current DuckDuckGo/Bing indexed fallbacks in `boardHelpers.ts`). Future phases could integrate official job aggregator APIs (e.g., Adzuna IN, SerpAPI/Google Jobs, Jooble) or user-configured API keys cleanly behind feature flags.
-4. **Application Tracking Metadata:** Now that the **Applied** tab exists (`QueueItem.appliedAt` & `status = 'APPLIED'`), next-phase features can track interview stages, follow-up reminders, referral status, and notes per `QueueItem`.
-5. **Frontend / E2E Testing:** Currently `web/` and `extension/` only run TypeScript compilation (`tsc -b`), Vite builds, and `node --check`. Adding Vitest/Playwright tests for `LiveLeads`, `ApplyBotWidget`, `CvBuilder`, and extension DOM scanning would close testing gaps before major refactors.
+- **Express API (`.env` / Render env, see [.env.example](../.env.example)):**
+  - Core: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `ENCRYPTION_KEY`, `JWT_SECRET`, `CRON_SECRET`, `CORS_ORIGIN`, `SESSION_CROSS_SITE`, `KEEP_ALIVE_ENABLED`.
+  - AI: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ENABLE_FREE_POLLINATIONS_FALLBACK`.
+  - Bot & Filters: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `RENDER_EXTERNAL_URL`, `INDIA_PREFERENCE_RATIO` (`0.9`).
+- **GitHub Actions Secrets ([scheduler.yml](../.github/workflows/scheduler.yml)):**
+  - `DATABASE_URL` (PostgreSQL + pgvector connection string for the Python worker)
+  - `GROQ_API_KEY` (Primary fast LLM extractor `llama-3.1-8b-instant`)
+  - `GEMINI_API_KEY` (Fallback extractor + `gemini-embedding-001` embeddings)
+  - `PROXY_URLS` (Optional comma-separated proxies for Glassdoor / rate-limited JobSpy queries)
+  - `API_BASE_URL` & `CRON_SECRET` (Used by `morning-digest`)
+- **Python Worker Optional Env ([worker/](../worker/)):** `MAX_LLM_ENRICH_PER_RUN` (`400`), `TELEGRAM_JOB_CHANNELS`, `INSTAGRAM_SESSION_ID`.
+- **Related Planning Doc:** [FLOATING_APPLY_ASSISTANT_BOT_PLAN.md](./FLOATING_APPLY_ASSISTANT_BOT_PLAN.md).

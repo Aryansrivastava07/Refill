@@ -8,7 +8,7 @@ import type { Part } from './uploads.js';
 
 const string = z.string().trim().max(2000);
 const list = z.array(string.min(1)).max(200);
-const level = z.enum(['INTERN', 'FRESHER', 'JUNIOR', 'MID', 'SENIOR', 'UNKNOWN']);
+const level = z.enum(['INTERN', 'FRESHER', 'JUNIOR', 'MID', 'SENIOR', 'STAFF', 'UNKNOWN']);
 const mode = z.enum(['REMOTE', 'HYBRID', 'ONSITE', 'UNKNOWN']);
 export const webUrl = z.string().max(4096).url().refine(value => {
   if (!URL.canParse(value)) return false;
@@ -197,7 +197,8 @@ function coerceExpLevel(v: unknown): z.infer<typeof level> {
   if (norm === 'FRESHER' || norm === 'ENTRYLEVEL' || norm === 'NEWGRAD' || norm === 'GRADUATE') return 'FRESHER';
   if (norm === 'JUNIOR' || norm === 'JR') return 'JUNIOR';
   if (norm === 'MID' || norm === 'MIDLEVEL' || norm === 'INTERMEDIATE') return 'MID';
-  if (norm === 'SENIOR' || norm === 'SR' || norm === 'STAFF' || norm === 'LEAD') return 'SENIOR';
+  if (norm === 'SENIOR' || norm === 'SR' || norm === 'LEAD') return 'SENIOR';
+  if (norm === 'STAFF' || norm === 'PRINCIPAL' || norm === 'DISTINGUISHED') return 'STAFF';
   return 'UNKNOWN';
 }
 

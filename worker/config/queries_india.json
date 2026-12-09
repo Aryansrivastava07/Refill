@@ -1,0 +1,42 @@
+{
+  "fresher_junior_queries": [
+    "software engineer fresher",
+    "software developer 0-2 years",
+    "frontend developer react",
+    "backend developer node python",
+    "full stack developer",
+    "SDE 1",
+    "software engineering intern"
+  ],
+  "mid_level_queries": [
+    "software engineer 2-5 years",
+    "SDE 2",
+    "AI engineer python"
+  ],
+  "india_hubs": [
+    "Bengaluru",
+    "Noida",
+    "Gurugram",
+    "Hyderabad",
+    "Pune",
+    "Mumbai",
+    "Remote"
+  ],
+  "india_ats_location_keywords": [
+    "india",
+    "bengaluru",
+    "bangalore",
+    "noida",
+    "gurgaon",
+    "gurugram",
+    "delhi",
+    "ncr",
+    "hyderabad",
+    "pune",
+    "mumbai",
+    "chennai",
+    "remote - india",
+    "apac remote",
+    "anywhere"
+  ]
+}

@@ -11,12 +11,32 @@ type Changelog = {
   omitted: string[]
 }
 
+type VerificationViolation = {
+  field: string
+  claimed: string
+  reason: string
+  severity: 'ERROR' | 'WARN'
+}
+
+type AtsCheckItem = {
+  id: string
+  status: 'PASS' | 'WARN' | 'FAIL'
+  message: string
+}
+
 type Draft = {
   cv: string
   assessment: string
   suggestions: string[]
   changelog?: Changelog
   structured?: StructuredCv
+  verification?: { passed: boolean; violations: VerificationViolation[] }
+  atsReport?: {
+    score: number
+    checks: AtsCheckItem[]
+    matchedKeywords: string[]
+    missingKeywords: string[]
+  }
 }
 
 type ViewTab = 'preview' | 'edit' | 'latex'
@@ -140,6 +160,45 @@ export function CvBuilder({ jobId, role, company, hasKey, compact = false }: { j
               </span>
             </div>
             <p>{draft.assessment}</p>
+            {(draft.atsReport || draft.verification) && (
+              <div className="cv-verify-bar" aria-label="Verification and ATS parseability checks">
+                {draft.atsReport && (
+                  <span className={'cv-tag ' + (draft.atsReport.score >= 80 ? 'cv-tag-pass' : draft.atsReport.score >= 60 ? 'cv-tag-warn' : 'cv-tag-fail')}>
+                    ATS {draft.atsReport.score}/100
+                  </span>
+                )}
+                {draft.verification && (
+                  <span className={'cv-tag ' + (!draft.verification.passed ? 'cv-tag-fail' : draft.verification.violations.length ? 'cv-tag-warn' : 'cv-tag-pass')}>
+                    {!draft.verification.passed
+                      ? `${draft.verification.violations.filter(v => v.severity === 'ERROR').length} fact mismatch(es)`
+                      : draft.verification.violations.length
+                        ? `${draft.verification.violations.length} skill(s) to verify`
+                        : 'Facts verified'}
+                  </span>
+                )}
+                {draft.atsReport && draft.atsReport.matchedKeywords.length + draft.atsReport.missingKeywords.length > 0 && (
+                  <span className="muted">
+                    JD keywords: {draft.atsReport.matchedKeywords.length}/{draft.atsReport.matchedKeywords.length + draft.atsReport.missingKeywords.length}
+                  </span>
+                )}
+              </div>
+            )}
+            {draft.verification && draft.verification.violations.length > 0 && (
+              <ul className="cv-checks-list" aria-label="Verification notices">
+                {draft.verification.violations.map((v, i) => (
+                  <li key={i}>
+                    <strong>{v.severity === 'ERROR' ? 'Check claim' : 'Verify skill'} ({v.field}):</strong> {v.claimed} — {v.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {draft.atsReport && draft.atsReport.checks.some(c => c.status !== 'PASS') && (
+              <ul className="cv-checks-list" aria-label="ATS check warnings">
+                {draft.atsReport.checks.filter(c => c.status !== 'PASS').map(c => (
+                  <li key={c.id}><strong>ATS {c.status}:</strong> {c.message}</li>
+                ))}
+              </ul>
+            )}
             {draft.changelog && (draft.changelog.added.length > 0 || draft.changelog.modified.length > 0 || draft.changelog.omitted.length > 0) && (
               <div className="cv-changelog" aria-label="CV changelog">
                 {draft.changelog.added.length > 0 && <div className="cv-changelog-group">

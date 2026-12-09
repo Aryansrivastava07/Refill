@@ -172,15 +172,22 @@ function Resume({ profile, update, hasKey }: { profile: Profile | null, update: 
     {editing && <ProfileEditor profile={editing} close={() => setEditing(null)} saved={value => { update(value); showToast('Changes saved and queue matches updated.', 'success') }}/>}
   </div>
 }
-function Capture({ saved }: { saved: (res: { warning?: string }) => Promise<void> }) {
+export function Capture({ saved, onAsyncTask }: {
+  saved: (res: { warning?: string }) => Promise<void>
+  onAsyncTask?: (taskId: string) => void
+}) {
   return <TaskForm label="Extract and save lead" busyLabel="Saving & extracting…" submit={async data => {
     const url = String(data.get('url')).trim() || undefined
     const text = String(data.get('text')).trim() || undefined
     const file = data.get('file') as File
     if (!url && !text && !file.size) throw Error('Add a link, caption, or video.')
-    const res = await request<{ id: string; aiUsed?: boolean; warning?: string }>('workspace/leads', 'POST', { url, text, file: file.size ? await upload(file) : undefined })
+    const res = await request<{ id?: string; taskId?: string; status?: string; aiUsed?: boolean; warning?: string }>('workspace/leads', 'POST', { url, text, file: file.size ? await upload(file) : undefined })
+    if (res.taskId && res.status === 'PROCESSING') {
+      onAsyncTask?.(res.taskId)
+      return
+    }
     await saved(res)
-  }}><p>Gemini reads a public post, pasted caption, or uploaded clip. For private posts, provide the caption or clip.</p><label>Reel or job URL<input name="url" type="url" maxLength={4096}/></label><label>Caption or job description<textarea name="text" rows={4} maxLength={100000}/></label><label>MP4 clip · up to 4 MB<input name="file" type="file" accept="video/mp4,.mp4"/></label></TaskForm>
+  }}><p>Gemini reads a public post, pasted caption, or uploaded clip. Reels extract asynchronously in the background.</p><label>Reel or job URL<input name="url" type="url" maxLength={4096}/></label><label>Caption or job description<textarea name="text" rows={4} maxLength={100000}/></label><label>MP4 clip · up to 4 MB<input name="file" type="file" accept="video/mp4,.mp4"/></label></TaskForm>
 }
 function Keys({ account, update }: { account: Account, update: (a: Account) => void }) {
   return <article className="panel key-panel integration-card">
@@ -216,7 +223,31 @@ export function Personal({ tab }: { tab: string }) {
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const [capture, setCapture] = useState(false)
+  const [extractingTask, setExtractingTask] = useState('')
   const hasKey = Boolean(account?.geminiKeyLast4 || account?.serverAi)
+
+  useEffect(() => {
+    if (!extractingTask) return
+    let active = true
+    const poll = async () => {
+      try {
+        const res = await request<{ status: string; resultLeadId?: string | null; errorMessage?: string | null }>('workspace/tasks/' + extractingTask)
+        if (!active) return
+        if (res.status === 'COMPLETED') {
+          setExtractingTask('')
+          setLeads(await request<Lead[]>(leadsPath))
+          showToast('Reel extracted and added to your leads.', 'success')
+        } else if (res.status === 'FAILED') {
+          setExtractingTask('')
+          showToast(res.errorMessage || 'Reel extraction failed.', 'error')
+        }
+      } catch {
+        /* Retry on next poll */
+      }
+    }
+    const timer = window.setInterval(() => { void poll() }, 3000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [extractingTask, leadsPath])
   useEffect(() => {
     let active = true
     setLoading(true); setError(''); setCapture(false)
@@ -254,7 +285,7 @@ export function Personal({ tab }: { tab: string }) {
   const isLeadTab = tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'applied'
   const signOut = account ? async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { showToast(message(e), 'error') } } : undefined
   return <main className="workspace"><WorkspaceNav tab={tab} personal onSignOut={signOut}/>
-    {(loading || refreshing) && <div className="top-loader" aria-hidden="true"/>}
+    {(loading || refreshing || extractingTask) && <div className="top-loader" aria-hidden="true"/>}
     <div className="workspace-title">
       <div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1><p>{tabSubtitles[tab] || ''}</p></div>
       {account && isLeadTab && <div className="toolbar-actions">
@@ -264,7 +295,8 @@ export function Personal({ tab }: { tab: string }) {
     </div>
     {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin"/><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button onClick={() => setReload(n => n + 1)}>Retry</button></div> : !account ? <div className="panel key-panel"><AuthForm enter={user => { setAccount(user); setReload(n => n + 1) }}/></div> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account} update={setAccount}/><Connections/></div> : <>
       {tab !== 'profile' && !hasKey && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> (or configure <code>GEMINI_API_KEY</code> in <code>.env</code>) to parse resumes, capture social leads, and build tailored CVs.</p>}
-      {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey}/> : <>{capture && <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture saved={async res => { setLeads(await request(leadsPath)); setCapture(false); showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success') }}/></Dialog>}
+      {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey}/> : <>{capture && <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture onAsyncTask={taskId => { setCapture(false); setExtractingTask(taskId); showToast('Queued Reel for background extraction…', 'info') }} saved={async res => { setLeads(await request(leadsPath)); setCapture(false); showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success') }}/></Dialog>}
+      {extractingTask && <div className="loader-banner" role="status"><Loader2 size={16} className="spin"/><span>Extracting Reel details in the background…</span></div>}
       <LiveLeads key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null} : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))}/></>}
     </>}
     {account && <ApplyBotWidget hasProfile={Boolean(profile?.parsedJson)} jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))}/>}

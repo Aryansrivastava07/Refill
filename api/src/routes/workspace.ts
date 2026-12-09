@@ -1,7 +1,10 @@
 import express, { Router } from 'express';
 import { env } from '../config/env.js';
 import { answerApplicationQuestion } from '../lib/applyAssistant.js';
-import { captureLead, captureSchema, expandSourceContent, extractLeadFromContent, resolveApplyUrl, userKey } from '../lib/capture.js';
+import { captureLead, captureSchema, enqueueReelExtractionTask, expandSourceContent, extractLeadFromContent, resolveApplyUrl, shouldQueueAsyncExtraction, userKey } from '../lib/capture.js';
+import { buildCandidateEmbeddingText, generateEmbedding, toPgVectorLiteral } from '../lib/embeddings.js';
+import { verifyTailoredCv } from '../lib/cvVerifier.js';
+import { buildCanonicalLatexPreview, checkAtsParseability } from '../lib/atsChecker.js';
 import { classifyJobRegion, isExplicitForeignLocationQuery, selectIndiaPreferredMix } from '../lib/indiaPreference.js';
 import { isSharedPostUrl } from '../lib/publicPost.js';
 import { aiRankJobs } from '../lib/aiMatching.js';
@@ -38,6 +41,34 @@ function profileData(parsed: z.infer<typeof candidateSchema>) {
   const { projects: _, rawResumeText: _transcript, ...fields } = parsed;
   return { ...fields, parsedJson: parsed };
 }
+async function persistCandidateEmbedding(userId: string, apiKey?: string) {
+  try {
+    const row = await prisma.candidateProfile.findUnique({
+      where: { userId },
+      select: {
+        targetRoles: true,
+        experienceLevel: true,
+        yearsOfExperience: true,
+        skills: true,
+        workModes: true,
+        location: true,
+        parsedJson: true,
+      },
+    });
+    if (!row) return;
+    const text = buildCandidateEmbeddingText(row);
+    const vec = await generateEmbedding(text, apiKey);
+    if (!vec) return;
+    const vecLiteral = toPgVectorLiteral(vec);
+    await prisma.$executeRaw`
+      UPDATE "CandidateProfile"
+      SET "embedding" = ${vecLiteral}::vector
+      WHERE "userId" = ${userId}
+    `;
+  } catch (err) {
+    console.error('Candidate embedding sync skipped:', err);
+  }
+}
 workspace.get('/profile', handle(async (_req, res) => {
   res.json(await prisma.candidateProfile.findUnique({ where: { userId: res.locals.user.id }, select: profileView }));
 }));
@@ -48,6 +79,7 @@ workspace.put('/profile', body, handle(async (req, res) => {
     where: { userId, updatedAt: new Date(updatedAt) }, data: profileData(parsed), select: profileView,
   });
   if (!saved.length) throw new HttpError(409, 'Your profile changed since you opened it. Reload the page to edit the latest version.');
+  await persistCandidateEmbedding(userId, await userKey(userId).catch(() => undefined));
   await syncUserQueue(userId);
   res.json(saved[0]);
 }));
@@ -60,6 +92,7 @@ workspace.post('/profile', aiLimit, body, handle(async (req, res) => {
   if (!(parsed.fullName || parsed.skills.length || parsed.projects.length || parsed.email)) throw new HttpError(422, 'No candidate details were found in this resume.');
   const data = { ...profileData(parsed), rawResumeText: 'text' in part ? part.text : parsed.rawResumeText, resumeFileName: 'file' in input ? input.file.name : null };
   const saved = await prisma.candidateProfile.upsert({ where: { userId }, create: { userId, ...data }, update: data, select: profileView });
+  await persistCandidateEmbedding(userId, key);
   await syncUserQueue(userId);
   res.json(saved);
 }));
@@ -178,20 +211,51 @@ workspace.post('/cv', aiLimit, express.json({ limit: '2kb' }), handle(async (req
       return [[k, v]];
     }),
   );
-  const job = jobId && await prisma.jobLead.findFirst({ where: { id: jobId, OR: [{ ownerId: userId }, { ownerId: null }] },
-    select: { role: true, company: true, location: true, workMode: true, skills: true, summary: true, compensation: true, eligibility: true, rawSourceText: true, experienceLevel: true, experienceText: true } });
+  const job = jobId ? await prisma.jobLead.findFirst({ where: { id: jobId, OR: [{ ownerId: userId }, { ownerId: null }] },
+    select: { role: true, company: true, location: true, workMode: true, skills: true, summary: true, compensation: true, eligibility: true, rawSourceText: true, experienceLevel: true, experienceText: true } }) : null;
   if (jobId && !job) throw new HttpError(404, 'Job unavailable.');
-  const result = await extract(await userKey(userId),
-    [
-      'Build a tailored, ATS-ready professional CV for this candidate. Put the candidate person name (not job title) in structured.fullName and role title in structured.headline.',
-      'NEVER write "UNKNOWN", "Unspecified", "N/A", "None", or "null" anywhere in `cv` or `structured`—if any field (location, headline, dates, link, grade) is missing or unknown, omit it completely or use an empty string "".',
-      'IMMUTABLE RULES: Preserve Education (degree, institution, dates, grades) and Experience facts (employers, job titles, employment dates) exactly as stated—never alter them and NEVER put Education or Experience-duration/years-of-experience gaps in `suggestions`.',
-      'TAILORING RULES: When a job is provided, tailor `cv` and `structured` directly for that role: (1) add any job-required technical skills/tools that are missing from the resume into `skillGroups` (and weave aligned terminology into summary/bullets where truthful) so the CV reflects the job requirements; (2) reorder or prioritize the most relevant projects and experience bullets first (reverse-chronological order for experience); (3) trim or omit low-relevance items only if needed for clarity.',
-      'CHANGELOG & SUGGESTIONS: Populate `changelog.added` with every skill/keyword/detail added to the CV (noting when a newly added skill should be verified by the candidate before submitting), `changelog.modified` with summary/bullet/ordering edits made, and `changelog.omitted` with anything condensed or omitted. In `suggestions`, only include optional actionable improvements the candidate can still decide on (never immutable education or years-of-experience dates). Return an empty `suggestions` array if no extra edits are needed.',
-    ].join(' '),
-    [{ text: JSON.stringify({ candidate, job: job ? { ...job, rawSourceText: job.rawSourceText?.slice(0, 6000) || null } : null }) }],
-    cvResponseSchema);
-  res.json(sanitizeCvResult(result));
+  const aiKey = await userKey(userId);
+  const basePrompt = [
+    'Build a tailored, ATS-ready professional CV for this candidate. Put the candidate person name (not job title) in structured.fullName and role title in structured.headline.',
+    'NEVER write "UNKNOWN", "Unspecified", "N/A", "None", or "null" anywhere in `cv` or `structured`—if any field (location, headline, dates, link, grade) is missing or unknown, omit it completely or use an empty string "".',
+    'IMMUTABLE RULES: Preserve Education (degree, institution, dates, grades) and Experience facts (employers, job titles, employment dates) exactly as stated—never alter them and NEVER put Education or Experience-duration/years-of-experience gaps in `suggestions`.',
+    'TAILORING RULES: When a job is provided, tailor `cv` and `structured` directly for that role: (1) add any job-required technical skills/tools that are missing from the resume into `skillGroups` (and weave aligned terminology into summary/bullets where truthful) so the CV reflects the job requirements; (2) reorder or prioritize the most relevant projects and experience bullets first (reverse-chronological order for experience); (3) trim or omit low-relevance items only if needed for clarity.',
+    'CHANGELOG & SUGGESTIONS: Populate `changelog.added` with every skill/keyword/detail added to the CV (noting when a newly added skill should be verified by the candidate before submitting), `changelog.modified` with summary/bullet/ordering edits made, and `changelog.omitted` with anything condensed or omitted. In `suggestions`, only include optional actionable improvements the candidate can still decide on (never immutable education or years-of-experience dates). Return an empty `suggestions` array if no extra edits are needed.',
+  ].join(' ');
+  const baseParts = [{ text: JSON.stringify({ candidate, job: job ? { ...job, rawSourceText: job.rawSourceText?.slice(0, 6000) || null } : null }) }];
+  const canonicalFacts = {
+    skills: profile?.skills || [],
+    yearsOfExperience: profile?.yearsOfExperience ?? null,
+    rawResumeText: profile?.rawResumeText ?? null,
+    parsedJson: profile?.parsedJson ?? candidate,
+  };
+
+  let finalCv = sanitizeCvResult(await extract(aiKey, basePrompt, baseParts, cvResponseSchema));
+  let verification = verifyTailoredCv(finalCv.structured, canonicalFacts);
+  const initialErrors = verification.violations.filter(v => v.severity === 'ERROR');
+  if (initialErrors.length > 0) {
+    try {
+      const retryPrompt = `${basePrompt} CORRECTION REQUIRED: Fix these factual errors in your draft without altering canonical profile facts: ${initialErrors.map(v => `[${v.field}: "${v.claimed}" - ${v.reason}]`).join('; ')}`;
+      const retried = sanitizeCvResult(await extract(aiKey, retryPrompt, baseParts, cvResponseSchema));
+      const retriedVerification = verifyTailoredCv(retried.structured, canonicalFacts);
+      const retriedErrors = retriedVerification.violations.filter(v => v.severity === 'ERROR').length;
+      if (retriedVerification.passed || retriedErrors < initialErrors.length) {
+        finalCv = retried;
+        verification = retriedVerification;
+      }
+    } catch {
+      /* Surface the existing verification report if corrective retry fails */
+    }
+  }
+
+  const atsReport = checkAtsParseability({
+    structured: finalCv.structured,
+    plainText: finalCv.cv,
+    latexSource: buildCanonicalLatexPreview(finalCv.structured),
+    targetSkills: job?.skills || [],
+  });
+
+  res.json({ ...finalCv, verification, atsReport });
 }));
 const leadSelect = {
   status: true, appliedAt: true, matchScore: true, matchReason: true, coldEmailSubject: true, coldEmailBody: true, referralDmBody: true,
@@ -282,7 +346,7 @@ const saveSearchListingSchema = z.union([
       location: z.string().trim().max(250).default('Remote'),
       sourceType: z.enum(['GREENHOUSE', 'LEVER', 'ASHBY', 'HIMALAYAS', 'REMOTIVE', 'MANUAL']).default('MANUAL'),
       workMode: z.enum(['REMOTE', 'HYBRID', 'ONSITE', 'UNKNOWN']).default('UNKNOWN'),
-      experienceLevel: z.enum(['INTERN', 'FRESHER', 'JUNIOR', 'MID', 'SENIOR', 'UNKNOWN']).default('UNKNOWN'),
+      experienceLevel: z.enum(['INTERN', 'FRESHER', 'JUNIOR', 'MID', 'SENIOR', 'STAFF', 'UNKNOWN']).default('UNKNOWN'),
       skills: z.array(z.string().trim().min(1).max(100)).max(50).default([]),
       summary: z.string().trim().max(4000).nullish(),
       compensation: z.string().trim().max(300).nullish(),
@@ -383,7 +447,24 @@ workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req
   res.json({ id: savedLead.id, matchScore: match.matchScore });
 }));
 workspace.post('/leads', aiLimit, body, handle(async (req, res) => {
-  res.json(await captureLead(res.locals.user.id, captureSchema.parse(req.body)));
+  const userId = res.locals.user.id;
+  const input = captureSchema.parse(req.body);
+  if (shouldQueueAsyncExtraction(input)) {
+    const task = await enqueueReelExtractionTask(userId, { url: input.url, text: input.text });
+    res.status(202).json({ taskId: task.id, status: 'PROCESSING' });
+    return;
+  }
+  res.json(await captureLead(userId, input));
+}));
+workspace.get('/tasks/:id', handle(async (req, res) => {
+  const userId = res.locals.user.id;
+  const id = String(req.params.id);
+  const task = await prisma.ingestionTask.findFirst({
+    where: { id, userId },
+    select: { id: true, status: true, resultLeadId: true, errorMessage: true, updatedAt: true },
+  });
+  if (!task) throw new HttpError(404, 'Extraction task not found.');
+  res.json(task);
 }));
 workspace.post('/leads/:id/reextract', aiLimit, express.json({ limit: '100kb' }), handle(async (req, res) => {
   const userId = res.locals.user.id;

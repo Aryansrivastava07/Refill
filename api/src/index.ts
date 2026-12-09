@@ -14,7 +14,6 @@ import { workspace } from './routes/workspace.js';
 import { handleTelegramUpdate, telegram } from './routes/telegram.js';
 import { extensionAiLimit, extensionAnswerQuestion, extensionProfile } from './routes/integrations.js';
 import { prisma } from './lib/prisma.js';
-import { maybeRefreshStaleIndiaBoards } from './lib/discovery.js';
 import { classifyJobRegion, selectIndiaPreferredMix } from './lib/indiaPreference.js';
 import { jobDetails } from './lib/jobDetails.js';
 import { naturalLanguageJobSearch } from './lib/nlSearch.js';
@@ -59,27 +58,65 @@ export function createApp() {
     message: { error: 'Please wait a minute before running another web search.' },
   });
 
-  app.get('/api/discovery', handle(async (req,res) => {
-    void maybeRefreshStaleIndiaBoards();
-    const after = typeof req.query.after === 'string' ? req.query.after : '';
+  app.get('/api/discovery', handle(async (req, res) => {
+    const querySchema = z.object({
+      after: z.string().max(128).optional(),
+      experienceLevel: z.enum(['INTERN', 'FRESHER', 'JUNIOR', 'MID', 'SENIOR', 'STAFF']).optional(),
+      minExp: z.coerce.number().min(0).max(50).optional(),
+      maxExp: z.coerce.number().min(0).max(50).optional(),
+      indiaOnly: z.enum(['true', 'false', '1', '0']).optional(),
+      workMode: z.enum(['REMOTE', 'HYBRID', 'ONSITE', 'UNKNOWN']).optional(),
+      source: z.string().trim().max(80).optional(),
+    });
+    const q = querySchema.parse(req.query);
+    const indiaOnly = q.indiaOnly !== 'false' && q.indiaOnly !== '0';
+
+    const andClauses: Record<string, unknown>[] = [
+      { OR: [{ deadline: null }, { deadline: { gt: new Date() } }] },
+    ];
+    if (q.minExp !== undefined) {
+      andClauses.push({ OR: [{ maxYearsExp: null }, { maxYearsExp: { gte: q.minExp } }] });
+    }
+    if (q.maxExp !== undefined) {
+      andClauses.push({ OR: [{ minYearsExp: null }, { minYearsExp: { lte: q.maxExp } }] });
+    }
+    if (q.source) {
+      andClauses.push({
+        OR: [
+          { attribution: { contains: q.source, mode: 'insensitive' } },
+          { boardKey: { contains: q.source, mode: 'insensitive' } },
+          { sourceChannel: { contains: q.source, mode: 'insensitive' } },
+        ],
+      });
+    }
+
     const jobs = await prisma.jobLead.findMany({
-      where: { ownerId: null, linkStatus: 'OPEN', OR: [{ deadline: null }, { deadline: { gt: new Date() } }] },
+      where: {
+        ownerId: null,
+        linkStatus: 'OPEN',
+        AND: andClauses,
+        ...(indiaOnly ? { isIndiaEligible: true } : {}),
+        ...(q.experienceLevel ? { experienceLevel: q.experienceLevel } : {}),
+        ...(q.workMode ? { workMode: q.workMode } : {}),
+      },
       select: {
         rawSourceText: true, summary: true, experienceText: true, compensation: true, skills: true, experienceLevel: true,
         id: true, role: true, company: true, location: true, attribution: true, boardKey: true, sourceType: true, sourceUrl: true, applyUrl: true, eligibility: true,
       },
-      orderBy: [{ scrapedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
+      orderBy: [{ postedAt: 'desc' }, { scrapedAt: 'desc' }, { id: 'asc' }],
       take: 600,
     });
-    const prioritized = selectIndiaPreferredMix(
-      jobs,
-      j => classifyJobRegion(j),
-      { limit: 600, targetIndiaRatio: env.INDIA_PREFERENCE_RATIO, allowGlobalFallbackWhenEmpty: true },
-    );
-    const afterIndex = after ? prioritized.findIndex(j => j.id === after) : -1;
+    const prioritized = indiaOnly
+      ? selectIndiaPreferredMix(
+          jobs,
+          j => classifyJobRegion(j),
+          { limit: 600, targetIndiaRatio: env.INDIA_PREFERENCE_RATIO, allowGlobalFallbackWhenEmpty: true },
+        )
+      : jobs;
+    const afterIndex = q.after ? prioritized.findIndex(j => j.id === q.after) : -1;
     const page = afterIndex >= 0
       ? prioritized.slice(afterIndex + 1, afterIndex + 101)
-      : after
+      : q.after
         ? []
         : prioritized.slice(0, 100);
     res.json(page.map(jobDetails));

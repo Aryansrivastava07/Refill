@@ -110,55 +110,8 @@ export async function refreshBoard(board: Board) {
   return { processed: data.length, created };
 }
 
-export async function refreshFreshIndiaBoards() {
-  const list = indiaBoards();
-  let processed = 0;
-  let created = 0;
-  const skipped: string[] = [];
-  for (const board of list) {
-    try {
-      const res = await refreshBoard(board);
-      processed += res.processed;
-      created += res.created;
-    } catch (err) {
-      console.warn('[indiaBoards]', board.key, err instanceof Error ? err.message : 'failed');
-      skipped.push(board.key);
-    }
-  }
-  return { processed, created, skipped };
-}
-
-const staleThresholdMs = 4 * 3600 * 1000;
-let lastAutoCheckAt = 0;
-let activeRefresh: Promise<unknown> | null = null;
-
-export function maybeRefreshStaleIndiaBoards() {
-  if (env.NODE_ENV === 'test' || activeRefresh) return;
-  const now = Date.now();
-  if (now - lastAutoCheckAt < 10 * 60 * 1000) return;
-  lastAutoCheckAt = now;
-
-  activeRefresh = (async () => {
-    try {
-      const latestIndia = await prisma.jobLead.findFirst({
-        where: {
-          ownerId: null,
-          linkStatus: 'OPEN',
-          boardKey: { in: ['naukri', 'indeed-india', 'unstop', 'internshala', 'timesjobs', 'jobicy-india'] },
-        },
-        orderBy: { scrapedAt: 'desc' },
-        select: { scrapedAt: true },
-      });
-      if (!latestIndia || now - latestIndia.scrapedAt.getTime() > staleThresholdMs) {
-        await refreshFreshIndiaBoards();
-      }
-    } catch {
-      /* Ignore background check errors if DB is momentarily unavailable */
-    } finally {
-      activeRefresh = null;
-    }
-  })();
-}
+// Background board scraping now runs exclusively in the Python worker CLI (`worker/cli.py`).
+// Keep GET /api/discovery strictly read-only with zero side-effect scraping calls.
 
 // Verify only direct, known provider hosts. Never follow an arbitrary captured URL on the server.
 export async function verifyLinks() {

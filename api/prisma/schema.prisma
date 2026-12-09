@@ -33,7 +33,15 @@ enum ExperienceLevel {
   JUNIOR
   MID
   SENIOR
+  STAFF
   UNKNOWN
+}
+
+enum IngestionTaskStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
 }
 
 enum LinkStatus {
@@ -86,6 +94,7 @@ model User {
   profile                CandidateProfile?
   ownedLeads             JobLead[]         @relation("UserOwnedLeads")
   queueItems             QueueItem[]
+  ingestionTasks         IngestionTask[]
 }
 
 model Session {
@@ -116,6 +125,7 @@ model CandidateProfile {
   rawResumeText     String          @default("")
   resumeFileName    String?
   parsedJson        Json?
+  embedding         Unsupported("vector(768)")?
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 }
@@ -149,12 +159,27 @@ model JobLead {
   linkStatus      LinkStatus      @default(OPEN)
   lastVerifiedAt  DateTime?
   scrapedAt       DateTime        @default(now())
+  dedupHash       String?
+  normalizedRole  String?
+  minYearsExp     Float?
+  maxYearsExp     Float?
+  isIndiaEligible Boolean         @default(true)
+  indiaCities     String[]        @default([])
+  salaryMinLpa    Float?
+  salaryMaxLpa    Float?
+  postedAt        DateTime?
+  lastSeenAt      DateTime?
+  sourceChannel   String?
+  secondarySources String[]       @default([])
+  embedding       Unsupported("vector(768)")?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
   queueItems      QueueItem[]
 
   @@unique([scopeKey, dedupeKey])
+  @@index([scopeKey, dedupHash])
+  @@index([linkStatus, isIndiaEligible, postedAt])
   @@index([sourceType, linkStatus])
   @@index([ownerId])
 }
@@ -199,4 +224,28 @@ model TelegramUpdate {
   claimedAt DateTime @default(now())
   completed Boolean @default(false)
   replyText String?
+}
+
+model CrawlWatermark {
+  channel    String   @id
+  lastCursor Int      @default(0)
+  updatedAt  DateTime @updatedAt
+}
+
+model IngestionTask {
+  id           String              @id @default(cuid())
+  userId       String
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taskType     String              @default("REEL_EXTRACT")
+  status       IngestionTaskStatus @default(PENDING)
+  payload      Json
+  attempts     Int                 @default(0)
+  maxAttempts  Int                 @default(3)
+  resultLeadId String?
+  errorMessage String?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  @@index([status, attempts, createdAt])
+  @@index([userId, createdAt])
 }

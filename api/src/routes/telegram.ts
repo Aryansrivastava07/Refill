@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma } from '../lib/prisma.js';
 import { answerApplicationQuestion } from '../lib/applyAssistant.js';
-import { captureLead, captureSchema } from '../lib/capture.js';
+import { captureLead, captureSchema, enqueueReelExtractionTask, shouldQueueAsyncExtraction } from '../lib/capture.js';
 import { reply, botCall, effectiveWebhookSecret } from '../lib/telegram.js';
 import { codeHash } from './integrations.js';
 import { handle, HttpError } from '../middleware/errorHandler.js';
@@ -145,6 +145,14 @@ async function processMessage(msg: z.infer<typeof message>, chat: string) {
             ? `urn:tg-msg:${chat}:${msg.message_id}`
             : undefined)
     : undefined;
+  if (shouldQueueAsyncExtraction(input.data)) {
+    const task = await enqueueReelExtractionTask(user.id, {
+      url: input.data.url,
+      text: input.data.text,
+      telegramChatId: chat,
+    });
+    return `Queued Reel for background extraction (task ${task.id}). It will appear in Social leads & Queue shortly.`;
+  }
   const result = await captureLead(user.id, input.data, { telegram: true, sourceAnchor });
   return result.aiUsed
     ? 'Saved to your Refill workspace.'
