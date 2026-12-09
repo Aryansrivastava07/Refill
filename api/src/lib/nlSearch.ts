@@ -38,6 +38,11 @@ export type SearchCandidate = {
   experienceLevel: string;
   experienceText: string | null;
   compensation: string | null;
+  normalizedRole?: string | null;
+  minYearsExp?: number | null;
+  maxYearsExp?: number | null;
+  salaryMinLpa?: number | null;
+  salaryMaxLpa?: number | null;
   summary: string | null;
   rawSourceText: string | null;
   eligibility: string | null;
@@ -379,6 +384,11 @@ function toResult(candidate: SearchCandidate, score: number, highlights: string[
     attribution: candidate.attribution,
     workMode: candidate.workMode,
     experienceLevel: candidate.experienceLevel,
+    normalizedRole: candidate.normalizedRole ?? null,
+    minYearsExp: candidate.minYearsExp ?? null,
+    maxYearsExp: candidate.maxYearsExp ?? null,
+    salaryMinLpa: candidate.salaryMinLpa ?? null,
+    salaryMaxLpa: candidate.salaryMaxLpa ?? null,
     eligibility: candidate.eligibility,
     skills: details.skills,
     summary: details.summary,
@@ -670,6 +680,11 @@ async function defaultLoadOpenJobs(): Promise<SearchCandidate[]> {
       experienceLevel: true,
       experienceText: true,
       compensation: true,
+      normalizedRole: true,
+      minYearsExp: true,
+      maxYearsExp: true,
+      salaryMinLpa: true,
+      salaryMaxLpa: true,
       summary: true,
       rawSourceText: true,
       eligibility: true,

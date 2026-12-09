@@ -1,8 +1,11 @@
-import { useId, useState } from 'react'
-import { Check } from 'lucide-react'
+import { useId, useMemo, useState } from 'react'
+import { Check, Loader2, Plus } from 'lucide-react'
 
 export type Facts = {
-  skills?: string[], experienceText?: string | null, compensation?: string | null, summary?: string | null
+  skills?: string[]
+  experienceText?: string | null
+  compensation?: string | null
+  summary?: string | null
 }
 const tabs = ['Skills', 'Experience', 'CTC'] as const
 
@@ -44,17 +47,47 @@ export function JobFacts({
   summary,
   candidateSkills,
   matchReason,
-}: Facts & { candidateSkills?: string[], matchReason?: string | null }) {
+  onAddSkill,
+}: Facts & {
+  candidateSkills?: string[]
+  matchReason?: string | null
+  onAddSkill?: (skill: string) => Promise<void> | void
+}) {
   const [active, setActive] = useState(0)
+  const [addingSkillKey, setAddingSkillKey] = useState('')
+  const [optimisticKeys, setOptimisticKeys] = useState<string[]>([])
   const id = useId()
-  const matchedSet = matchedSkillSet(candidateSkills, matchReason)
-  const hasProfileSkills = matchedSet.size > 0
+
+  const baseMatched = matchedSkillSet(candidateSkills, matchReason)
+  const effectiveMatched = new Set([...baseMatched, ...optimisticKeys])
+  const hasProfileSkills = effectiveMatched.size > 0
   const matchedCount = hasProfileSkills && skills?.length
-    ? skills.filter(s => matchedSet.has(normalizeSkillKey(s))).length
+    ? skills.filter(s => effectiveMatched.has(normalizeSkillKey(s))).length
     : 0
-  const orderedSkills = hasProfileSkills && skills?.length
-    ? [...skills].sort((a, b) => Number(matchedSet.has(normalizeSkillKey(b))) - Number(matchedSet.has(normalizeSkillKey(a))))
-    : skills
+
+  // Keep matched skills ordered first per listing without jumping pills mid-click.
+  const skillsSignature = (skills || []).join('\u0001')
+  const orderedSkills = useMemo(() => {
+    if (!skills?.length) return skills
+    if (!baseMatched.size) return skills
+    return [...skills].sort((a, b) => Number(baseMatched.has(normalizeSkillKey(b))) - Number(baseMatched.has(normalizeSkillKey(a))))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [skillsSignature])
+
+  async function handleAddSkill(skill: string) {
+    if (!onAddSkill) return
+    const k = normalizeSkillKey(skill)
+    if (!k || effectiveMatched.has(k) || addingSkillKey) return
+    setAddingSkillKey(k)
+    setOptimisticKeys(prev => (prev.includes(k) ? prev : [...prev, k]))
+    try {
+      await onAddSkill(skill)
+    } catch {
+      setOptimisticKeys(prev => prev.filter(item => item !== k))
+    } finally {
+      setAddingSkillKey('')
+    }
+  }
 
   return <section className="job-facts" aria-label="Job description">
     <div role="tablist" aria-label="Job requirements" onKeyDown={event => {
@@ -69,13 +102,38 @@ export function JobFacts({
     </div>
     {tabs.map((tab, i) => <div key={tab} role="tabpanel" hidden={active !== i} tabIndex={0} id={id + '-panel-' + i} aria-labelledby={id + '-tab-' + i}>
       {i === 0 ? orderedSkills?.length ? <>
-        {hasProfileSkills && <p className="skill-legend">{matchedCount} of {orderedSkills.length} listed skills match your profile</p>}
+        {(hasProfileSkills || onAddSkill) && (
+          <p className="skill-legend">
+            {hasProfileSkills ? `${matchedCount} of ${orderedSkills.length} listed skills match your profile` : `${orderedSkills.length} listed skills`}
+            {onAddSkill && matchedCount < orderedSkills.length && <span className="skill-legend-hint"> · Click a skill to add to profile</span>}
+          </p>
+        )}
         <ul className="skill-list">
           {orderedSkills.map((s, n) => {
-            const matched = hasProfileSkills && matchedSet.has(normalizeSkillKey(s))
-            return <li key={n} className={hasProfileSkills ? (matched ? 'skill-matched' : 'skill-unmatched') : undefined}>
-              {matched && <Check size={13} aria-hidden="true"/>}{s}
-            </li>
+            const sk = normalizeSkillKey(s)
+            const matched = effectiveMatched.has(sk)
+            const isAdding = addingSkillKey === sk
+            if (matched) {
+              return <li key={n} className="skill-matched">
+                <Check size={13} aria-hidden="true"/>{s}
+              </li>
+            }
+            if (onAddSkill) {
+              return <li key={n} className="skill-unmatched skill-interactive">
+                <button
+                  type="button"
+                  className="skill-add-btn"
+                  disabled={!!addingSkillKey}
+                  aria-label={`Add ${s} to your profile skills`}
+                  title="Click to add skill to your profile"
+                  onClick={() => void handleAddSkill(s)}
+                >
+                  {isAdding ? <Loader2 size={13} className="spin" aria-hidden="true"/> : <Plus size={13} aria-hidden="true"/>}
+                  <span>{s}</span>
+                </button>
+              </li>
+            }
+            return <li key={n} className={hasProfileSkills ? 'skill-unmatched' : undefined}>{s}</li>
           })}
         </ul>
       </> : 'Skills not specified.'

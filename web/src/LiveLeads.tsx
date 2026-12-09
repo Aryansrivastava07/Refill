@@ -3,6 +3,7 @@ import { BookmarkPlus, Check, Clipboard, Clock3, ExternalLink, Globe, Inbox, Loa
 import { CvBuilder } from './CvBuilder'
 import { Dialog } from './Dialog'
 import { JobFacts, MatchDetails, matchedSkillSet, normalizeSkillKey, type Facts } from './JobFacts'
+import { emptyJobFilters, JobFiltersBar, matchesJobFilters, countActiveFilters, type JobFilterState } from './JobFilters'
 import { WorkspaceNav } from './WorkspaceNav'
 import { request } from './lib/api'
 import { showToast } from './Toast'
@@ -10,6 +11,7 @@ import { showToast } from './Toast'
 type Listing = Facts & {
   id: string
   role: string
+  normalizedRole?: string | null
   company: string
   location: string
   sourceType: string
@@ -19,6 +21,10 @@ type Listing = Facts & {
   sharedContent?: string | null
   workMode?: string
   experienceLevel?: string
+  minYearsExp?: number | null
+  maxYearsExp?: number | null
+  salaryMinLpa?: number | null
+  salaryMaxLpa?: number | null
 }
 
 type SearchListing = Listing & {
@@ -137,6 +143,8 @@ export function PublicJobs({ personal }: { personal: boolean }) {
   const [searchResult, setSearchResult] = useState<SearchResponse | null>(null)
   const [savingId, setSavingId] = useState('')
   const [savedIds, setSavedIds] = useState<Record<string, number>>({})
+  const [filters, setFilters] = useState<JobFilterState>(emptyJobFilters)
+  const [candidateSkills, setCandidateSkills] = useState<string[]>([])
 
   async function load(after?: string) {
     setLoading(true); setError('')
@@ -146,6 +154,27 @@ export function PublicJobs({ personal }: { personal: boolean }) {
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load roles.') } finally { setLoading(false) }
   }
   useEffect(() => { void load() }, [])
+  useEffect(() => {
+    if (!personal) { setCandidateSkills([]); return }
+    let active = true
+    void request<{ parsedJson?: { skills?: string[] } } | null>('workspace/profile')
+      .then(p => { if (active && Array.isArray(p?.parsedJson?.skills)) setCandidateSkills(p.parsedJson.skills) })
+      .catch(() => { /* Unauthenticated or profile not yet created */ })
+    return () => { active = false }
+  }, [personal])
+
+  async function addPublicSkill(skill: string) {
+    try {
+      const res = await request<{ profile: { parsedJson?: { skills?: string[] } } }>('workspace/profile/skills', 'POST', { skill })
+      if (Array.isArray(res.profile?.parsedJson?.skills)) {
+        setCandidateSkills(res.profile.parsedJson.skills)
+      }
+      showToast(`Added "${skill}" to your profile.`, 'success')
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Unable to save skill to profile.', 'error')
+      throw e
+    }
+  }
 
   async function runSearch(text: string, forceWeb = false) {
     const trimmed = text.trim()
@@ -192,7 +221,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
                 ? item.sourceType
                 : 'MANUAL') as 'GREENHOUSE' | 'LEVER' | 'ASHBY' | 'HIMALAYAS' | 'REMOTIVE' | 'MANUAL',
               workMode: (item.workMode as 'REMOTE' | 'HYBRID' | 'ONSITE' | 'UNKNOWN') || 'UNKNOWN',
-              experienceLevel: (item.experienceLevel as 'INTERN' | 'FRESHER' | 'JUNIOR' | 'MID' | 'SENIOR' | 'UNKNOWN') || 'UNKNOWN',
+              experienceLevel: (item.experienceLevel as 'INTERN' | 'FRESHER' | 'JUNIOR' | 'MID' | 'SENIOR' | 'STAFF' | 'UNKNOWN') || 'UNKNOWN',
               skills: item.skills || [],
               summary: item.summary ?? null,
               compensation: item.compensation ?? null,
@@ -214,6 +243,8 @@ export function PublicJobs({ personal }: { personal: boolean }) {
   }
 
   const displayed: Array<Listing | SearchListing> = searchResult ? searchResult.results : rows
+  const filtered = displayed.filter(j => matchesJobFilters(j, filters))
+  const hasFilters = countActiveFilters(filters) > 0
 
   return <main className="workspace">
     <WorkspaceNav tab="discover" personal={personal}/>
@@ -280,8 +311,21 @@ export function PublicJobs({ personal }: { personal: boolean }) {
       <button type="button" onClick={clearSearch}>Show all open roles</button>
     </div>}
 
+    {displayed.length > 0 && (
+      <JobFiltersBar items={displayed} filters={filters} onChange={setFilters} totalFiltered={filtered.length}/>
+    )}
+
+    {displayed.length > 0 && filtered.length === 0 && hasFilters && (
+      <div className="panel empty">
+        <Inbox/>
+        <h2>No matching roles for these filters</h2>
+        <p>Reset one or more filters (role, experience, skills, or CTC) to view all {displayed.length} roles.</p>
+        <button type="button" onClick={() => setFilters(emptyJobFilters)}>Clear filters</button>
+      </div>
+    )}
+
     <div className="personal-leads">
-      {displayed.map(j => {
+      {filtered.map(j => {
         const searchItem = 'relevanceScore' in j ? j : null
         const savedScore = savedIds[j.id]
         const metaParts = [
@@ -333,7 +377,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
           <span className="badge">{'origin' in detail && detail.origin === 'web_crawl' ? 'Web crawl' : 'Verified open'}</span>
         </div>
         <div className="role-head"><CompanyMonogram company={detail.company}/><div><h2>{detail.role}</h2><span>{detail.company}{detail.location ? ' · ' + detail.location : ''}</span></div></div>
-        <JobFacts {...detail}/>
+        <JobFacts {...detail} candidateSkills={candidateSkills} onAddSkill={personal ? addPublicSkill : undefined}/>
         <div className="modal-footer-split">
           <div><Links job={detail}/></div>
           {personal && (savedIds[detail.id] !== undefined
@@ -382,6 +426,7 @@ function LeadDetailView({
   onChangeStatus,
   onReextract,
   onRemove,
+  onAddSkill,
   onCopy,
 }: {
   lead: Lead
@@ -392,6 +437,7 @@ function LeadDetailView({
   onChangeStatus: (id: string, status: string) => Promise<void>
   onReextract?: (id: string) => Promise<void>
   onRemove?: (id: string) => Promise<void>
+  onAddSkill?: (skill: string) => Promise<void>
   onCopy: (text: string) => Promise<void>
 }) {
   const j = lead.jobLead
@@ -415,7 +461,7 @@ function LeadDetailView({
       {j.deadline && <span>Deadline: {j.deadline.slice(0, 10)}</span>}
     </div>
     <Links job={j} expired={isExpired}/>
-    <JobFacts {...j} candidateSkills={candidateSkills} matchReason={lead.matchReason}/>
+    <JobFacts {...j} candidateSkills={candidateSkills} matchReason={lead.matchReason} onAddSkill={onAddSkill}/>
     {j.sharedContent && (isForwardedLead(j) || j.sharedContent !== j.summary) && (
       <section className="shared-content-box" aria-label="Shared content">
         <h3>Shared content</h3>
@@ -476,6 +522,7 @@ export function LiveLeads({
   update,
   replace,
   remove,
+  onAddSkill,
 }: {
   leads: Lead[]
   queue: boolean
@@ -486,35 +533,22 @@ export function LiveLeads({
   update: (id: string, status: string) => void
   replace?: (lead: Lead) => void
   remove?: (id: string) => void
+  onAddSkill?: (skill: string, leadId: string) => Promise<void>
 }) {
   const [busy, setBusy] = useState('')
   const [detailId, setDetailId] = useState('')
   const [pasteId, setPasteId] = useState('')
   const [pasteText, setPasteText] = useState('')
-  const [filters, setFilters] = useState<Record<string, string>>({})
-  const fields = (l: Lead): Record<string, string> => (
-    queue || applied
-      ? {
-          Source: l.jobLead.attribution || readable(l.jobLead.sourceType),
-          'Work mode': l.jobLead.workMode,
-          Experience: l.jobLead.experienceLevel,
-        }
-      : {
-          Status: l.status,
-          Source: l.jobLead.attribution || readable(l.jobLead.sourceType),
-          'Work mode': l.jobLead.workMode,
-          Experience: l.jobLead.experienceLevel,
-        }
-  )
+  const [filters, setFilters] = useState<JobFilterState>(emptyJobFilters)
   const expired = (l: Lead) => l.jobLead.linkStatus === 'EXPIRED' || Boolean(l.jobLead.deadline && Date.parse(l.jobLead.deadline) < Date.now())
   const baseRows = queue
     ? leads.filter(l => l.status === 'QUEUED' && !expired(l))
     : applied
       ? leads.filter(l => l.status === 'APPLIED')
       : leads
-  const rows = baseRows.filter(l => Object.entries(filters).every(([k, v]) => !v || fields(l)[k] === v))
+  const rows = baseRows.filter(l => matchesJobFilters({ ...l.jobLead, status: l.status }, filters))
   const detailLead = detailId ? rows.find(l => l.jobLead.id === detailId) || leads.find(l => l.jobLead.id === detailId) || null : null
-  const hasFilters = Object.values(filters).some(Boolean)
+  const hasFilters = countActiveFilters(filters) > 0
 
   async function change(id: string, status: string) {
     setBusy(id)
@@ -572,22 +606,20 @@ export function LiveLeads({
         : 'No matching leads found yet. Upload your resume in Profile & Resume or refresh matches.'
 
   return <>
-    {baseRows.length > 0 && <div className="filters-bar">
-      <div className="filters">
-        {Object.keys(fields(baseRows[0])).map(k => <label key={k}>{k}
-          <select value={filters[k] || ''} onChange={e => setFilters({ ...filters, [k]: e.target.value })}>
-            <option value="">All</option>
-            {[...new Set(baseRows.map(l => fields(l)[k]))].map(v => <option key={v} value={v}>{k === 'Source' ? v : readable(v)}</option>)}
-          </select>
-        </label>)}
-      </div>
-      {hasFilters && <button type="button" className="btn-compact" onClick={() => setFilters({})}>Reset</button>}
-    </div>}
+    {baseRows.length > 0 && (
+      <JobFiltersBar
+        items={baseRows.map(l => ({ ...l.jobLead, status: l.status }))}
+        filters={filters}
+        onChange={setFilters}
+        showStatus={!queue && !applied}
+        totalFiltered={rows.length}
+      />
+    )}
     {!rows.length && <div className="panel empty">
       <Inbox/>
       <h2>{hasFilters ? 'No matching leads for these filters' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
       <p>{hasFilters ? 'Reset filters to see all matching leads.' : emptyMessage}</p>
-      {hasFilters ? <button type="button" onClick={() => setFilters({})}>Clear filters</button> : applied && <a href="#account/queue" className="button">Review Morning queue</a>}
+      {hasFilters ? <button type="button" onClick={() => setFilters(emptyJobFilters)}>Clear filters</button> : applied && <a href="#account/queue" className="button">Review Morning queue</a>}
     </div>}
     {rows.length > 0 && <div className="personal-leads">
       {rows.map(l => {
@@ -661,7 +693,18 @@ export function LiveLeads({
     </div>}
     {detailLead && <Dialog title={detailLead.jobLead.role + ' · ' + detailLead.jobLead.company} close={() => { setDetailId(''); if (pasteId === detailLead.jobLead.id) setPasteId('') }} busy={!!busy}>
       <div className="lead-detail-modal">
-        <LeadDetailView lead={detailLead} isExpired={expired(detailLead)} hasKey={hasKey} candidateSkills={candidateSkills} busy={busy} onChangeStatus={change} onReextract={replace && hasKey ? reextract : undefined} onRemove={remove ? deleteLead : undefined} onCopy={copy}/>
+        <LeadDetailView
+          lead={detailLead}
+          isExpired={expired(detailLead)}
+          hasKey={hasKey}
+          candidateSkills={candidateSkills}
+          busy={busy}
+          onChangeStatus={change}
+          onReextract={replace && hasKey ? reextract : undefined}
+          onRemove={remove ? deleteLead : undefined}
+          onAddSkill={onAddSkill ? skill => onAddSkill(skill, detailLead.jobLead.id) : undefined}
+          onCopy={copy}
+        />
         {pasteId === detailLead.jobLead.id && replace && hasKey && <CaptionPasteForm busy={!!busy} text={pasteText} setText={setPasteText} onSubmit={() => void reextract(detailLead.jobLead.id, pasteText.trim())}/>}
       </div>
     </Dialog>}

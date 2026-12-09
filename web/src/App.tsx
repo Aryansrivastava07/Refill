@@ -1,8 +1,9 @@
-import { JobFacts, MatchDetails } from './JobFacts'
+import { JobFacts, MatchDetails, normalizeSkillKey } from './JobFacts'
 import { PublicJobs } from './LiveLeads'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Aperture, Check, CheckCheck, CircleCheck, Clipboard, Clock3, ExternalLink, FileText, Inbox, Instagram, Layers3, Mail, MapPin, Moon, PanelTop, Send, SlidersHorizontal, Sun, Sunrise } from 'lucide-react'
-import { drafts, jobs, profile, readEntries, statusOf, type Job, type Status } from './demo'
+import { drafts, jobs as baseDemoJobs, profile, readEntries, statusOf, type Job, type Status } from './demo'
+import { rank } from '../../api/src/lib/matching'
 import { applyRouteSeo } from './lib/seo'
 
 import { Personal } from './Personal'
@@ -37,7 +38,7 @@ function Landing({ session }: { session: Session }) {
       <h1>Save the lead.<br/><em>Make your move.</em></h1>
       <p>Turn saved hiring Reels and ATS boards into a 60-second morning application queue, with a tailored draft for every role.</p>
       <div className="actions"><a className="button primary" href="#queue"><PanelTop/>Try Interactive Demo</a><a className="button" href="#account/queue">{session === 'member' ? 'Open dashboard' : session === 'guest' ? 'Sign In / Create Account' : 'Open workspace'}</a></div><small>No sign-up or API key needed for the demo.</small></div>
-      <div className="poster"><div className="poster-top"><Sunrise/> Morning edition <span>09:00 IST</span></div><div className="sun-art" aria-hidden="true"><div/></div><div className="sheet"><div className="spread"><h2>Morning queue</h2><span className="badge">6 leads</span></div>{jobs.slice(0, 3).map(job => <div className="preview-row" key={job.id}><Company job={job}/><div><strong>{job.role}</strong><small>{job.company} · {job.source}</small></div><b>{job.score}%</b></div>)}</div><div className="poster-foot">Sample workspace <span>Refill / Daily</span></div></div>
+      <div className="poster"><div className="poster-top"><Sunrise/> Morning edition <span>09:00 IST</span></div><div className="sun-art" aria-hidden="true"><div/></div><div className="sheet"><div className="spread"><h2>Morning queue</h2><span className="badge">6 leads</span></div>{baseDemoJobs.slice(0, 3).map(job => <div className="preview-row" key={job.id}><Company job={job}/><div><strong>{job.role}</strong><small>{job.company} · {job.source}</small></div><b>{job.score}%</b></div>)}</div><div className="poster-foot">Sample workspace <span>Refill / Daily</span></div></div>
     </section>
     <section className="pipeline" aria-label="How Refill works">{[
       { icon: Instagram, title: 'Capture a hiring post', text: 'Keep the role, company and apply link from a saved Reel together.' },
@@ -46,7 +47,14 @@ function Landing({ session }: { session: Session }) {
     ].map(({ icon: Icon, title, text }) => <article key={title}><Icon/><h3>{title}</h3><p>{text}</p></article>)}</section>
   </main>
 }
-function JobDetail({ job, status, change, notify }: { job: Job, status: Status, change: (s: Status) => void, notify: (s: string) => void }) {
+function JobDetail({ job, status, change, notify, candidateSkills, onAddSkill }: {
+  job: Job
+  status: Status
+  change: (s: Status) => void
+  notify: (s: string) => void
+  candidateSkills: string[]
+  onAddSkill: (skill: string) => void
+}) {
   const [kind, setKind] = useState<'email' | 'referral'>('email')
   const draft = drafts(job)
   async function copy(value: string) {
@@ -55,7 +63,7 @@ function JobDetail({ job, status, change, notify }: { job: Job, status: Status, 
   return <article className="detail panel"><div className="spread"><span className="eyebrow">{job.source}</span><span className="badge"><CircleCheck/> Verified open · sample</span></div>
     <div className="role-head"><Company job={job}/><div><h2>{job.role}</h2><span>{job.company}</span></div></div>
     <div className="chips"><span><MapPin/>{job.location}</span><span>{job.mode}</span><span>{job.level}</span></div>
-    <JobFacts skills={job.skills} candidateSkills={profile.skills} matchReason={job.matchReason} experienceText={job.level + ' · ' + (job.id === 'razorpay' ? '2+ years' : job.level === 'Associate' ? '1–3 years' : '2–5 years')}
+    <JobFacts skills={job.skills} candidateSkills={candidateSkills} onAddSkill={onAddSkill} matchReason={job.matchReason} experienceText={job.level + ' · ' + (job.id === 'razorpay' ? '2+ years' : job.level === 'Associate' ? '1–3 years' : '2–5 years')}
       summary={job.excerpt || job.company + ' is hiring a ' + job.role + ' in ' + job.location + ' for work involving ' + job.skills.join(', ') + '.'}/>
     <MatchDetails score={job.score} reason={job.matchReason}/>
     {job.excerpt && <details><summary>Parsed Reel transcript</summary><p>{job.excerpt}</p><small>Extracted skills · {job.skills.join(', ')}</small></details>}
@@ -67,8 +75,8 @@ function JobDetail({ job, status, change, notify }: { job: Job, status: Status, 
     <small>Demo portal links open company career pages.</small>
   </article>
 }
-function Profile() {
-  return <div className="panel profile"><div className="role-head"><span className="avatar">AR</span><div><h2>{profile.name}</h2><p>{profile.email} · {profile.location}</p></div></div><h3>Parsed resume</h3><div className="file"><FileText/> Anika_Rao_Resume.pdf <span className="badge"><CheckCheck/> Parsed sample</span></div><h3>Experience</h3><p>{profile.experience} building frontend products · Remote or hybrid</p><h3>Target roles</h3><div className="chips">{profile.roles.map(x => <span key={x}>{x}</span>)}</div><h3>Core skills</h3><div className="chips">{profile.skills.map(x => <span key={x}>{x}</span>)}</div><h3>Selected projects</h3><ul>{profile.projects.map(x => <li key={x}>{x}</li>)}</ul></div>
+function Profile({ skills }: { skills: string[] }) {
+  return <div className="panel profile"><div className="role-head"><span className="avatar">AR</span><div><h2>{profile.name}</h2><p>{profile.email} · {profile.location}</p></div></div><h3>Parsed resume</h3><div className="file"><FileText/> Anika_Rao_Resume.pdf <span className="badge"><CheckCheck/> Parsed sample</span></div><h3>Experience</h3><p>{profile.experience} building frontend products · Remote or hybrid</p><h3>Target roles</h3><div className="chips">{profile.roles.map(x => <span key={x}>{x}</span>)}</div><h3>Core skills</h3><div className="chips">{skills.map(x => <span key={x}>{x}</span>)}</div><h3>Selected projects</h3><ul>{profile.projects.map(x => <li key={x}>{x}</li>)}</ul></div>
 }
 function Integrations() {
   const [time, setTime] = useState(() => stored('time', '09:00'))
@@ -79,7 +87,7 @@ function Integrations() {
     { icon: PanelTop, title: 'Browser extension', desc: 'Review the sample candidate profile used for Greenhouse, Lever and Ashby autofill.', action: 'View profile', href: '#profile' },
   ].map(({ icon: Icon, title, desc, action, href }) => <article className="panel" key={title}><Icon/><h2>{title}</h2><p>{desc}</p><a href={href} className="textlink" onClick={() => { if (title === 'Telegram') window.dispatchEvent(new Event('show-reels')) }}>{action}</a></article>)}<article className="panel"><Sunrise/><h2>Morning digest</h2><p>Preview your daily digest preferences in this browser.</p><label><input type="checkbox" checked={enabled} onChange={e => { setEnabled(e.target.checked); save('digest', e.target.checked ? 'on' : 'off') }}/> Enable demo digest</label><label>Delivery time (IST) <input type="time" required value={time} disabled={!enabled} onChange={e => { if (e.target.value) { setTime(e.target.value); save('time', e.target.value) } }}/></label></article></div>
 }
-const filterOptions = { Status: ['Queued', 'Applied', 'Skipped', 'Snoozed'], Source: [...new Set(jobs.map(j => j.source))], 'Work mode': ['Remote', 'Hybrid', 'On-site'], Experience: ['Mid-level', 'Associate'] }
+const filterOptions = { Status: ['Queued', 'Applied', 'Skipped', 'Snoozed'], Source: [...new Set(baseDemoJobs.map(j => j.source))], 'Work mode': ['Remote', 'Hybrid', 'On-site'], Experience: ['Mid-level', 'Associate'] }
 const defaults = { Status: '', Source: '', 'Work mode': '', Experience: '' }
 
 export function App() {
@@ -107,6 +115,22 @@ export function App() {
   const [now, setNow] = useState(Date.now)
   const [detailId, setDetailId] = useState('')
   const [filters, setFilters] = useState(defaults)
+  const [demoSkills, setDemoSkills] = useState<string[]>(profile.skills)
+  const jobs = useMemo(() => (
+    baseDemoJobs.map(job => {
+      const m = rank(
+        { ...job, experienceLevel: 'UNKNOWN', experienceText: job.id === 'razorpay' ? '2+ years' : job.level === 'Associate' ? '1–3 years' : '2–5 years' },
+        { skills: demoSkills, targetRoles: profile.roles, yearsOfExperience: 3, experienceLevel: 'MID' },
+      )
+      return { ...job, score: m.matchScore, matchReason: m.matchReason }
+    }).sort((a, b) => b.score - a.score)
+  ), [demoSkills])
+  function addDemoSkill(skill: string) {
+    const clean = skill.trim()
+    if (!clean) return
+    setDemoSkills(prev => prev.some(s => normalizeSkillKey(s) === normalizeSkillKey(clean)) ? prev : [...prev, clean])
+    showToast(`Added "${clean}" to demo profile.`, 'success')
+  }
   useEffect(() => {
     const navigate = () => { setTab(route()); setModal(null); window.scrollTo(0, 0) }
     const reels = () => setFilters({ ...defaults, Source: 'Instagram Reel' })
@@ -134,7 +158,7 @@ export function App() {
   return <><header><div className="bar"><Brand/><div className="actions">{tab && tab !== 'discover' && !tab.startsWith('account/') && <span className="badge guest">Guest demo</span>}<button className="icon" aria-label={dark ? 'Use light theme' : 'Use dark theme'} onClick={() => setDark(!dark)}>{dark ? <Sun/> : <Moon/>}</button>{!tab && <><a className="textlink" href="#discover">Open roles</a><a className="button" href="#account/queue">{session === 'member' ? 'Dashboard' : session === 'guest' ? 'Sign in' : 'Workspace'}</a></>}</div></div></header>
     {!tab ? <Landing session={session}/> : tab === 'discover' ? <PublicJobs personal={session !== 'guest'}/> : tab.startsWith('account/') ? <Personal tab={tab.slice(8)}/> : <main className="workspace"><WorkspaceNav tab={tab} personal={false}/>
     <div className="workspace-title"><div><div className="eyebrow"><Sunrise size={16}/> Sample workspace</div><h1>{{ queue: 'Morning queue', leads: 'Saved leads', applied: 'Applied jobs', profile: 'Profile & Resume', integrations: 'Integrations' }[tab]}</h1><p>{{ queue: queued.length + ' opportunities ready to review, ranked by fit.', leads: 'Explore your captured posts and curated board listings.', applied: 'Review roles you have marked as applied in the interactive demo.', profile: 'The candidate behind your matches and outreach drafts.', integrations: 'Explore capture tools and set your demo digest preferences.' }[tab]}</p></div>{tab === 'queue' && <button onClick={() => setModal('reset')}>Reset demo queue</button>}</div>
-    {tab === 'profile' ? <Profile/> : tab === 'integrations' ? <Integrations/> : <>{tab === 'leads' && <div className="filters">{(Object.keys(defaults) as (keyof typeof defaults)[]).map(key => <label key={key}>{key}<select value={filters[key]} onChange={e => setFilters({ ...filters, [key]: e.target.value })}><option value="">All</option>{filterOptions[key].map(op => <option key={op}>{op}</option>)}</select></label>)}</div>}
+    {tab === 'profile' ? <Profile skills={demoSkills}/> : tab === 'integrations' ? <Integrations/> : <>{tab === 'leads' && <div className="filters">{(Object.keys(defaults) as (keyof typeof defaults)[]).map(key => <label key={key}>{key}<select value={filters[key]} onChange={e => setFilters({ ...filters, [key]: e.target.value })}><option value="">All</option>{filterOptions[key].map(op => <option key={op}>{op}</option>)}</select></label>)}</div>}
     {listed.length > 0 ? <div className="personal-leads">{listed.map(j => {
       const s = status(j)
       return <article key={j.id} className="panel lead-card">
@@ -166,7 +190,7 @@ export function App() {
         </div>
       </article>
     })}</div> : <div className="panel empty"><Inbox/><h2>{tab === 'leads' ? 'No matching leads' : tab === 'applied' ? 'No applied jobs yet' : 'Your queue is clear'}</h2>{tab === 'leads' ? <button onClick={() => setFilters(defaults)}>Clear filters</button> : <a href="#queue" className="button" onClick={() => setFilters(defaults)}>{tab === 'applied' ? 'Review morning queue' : 'Review saved leads'}</a>}</div>}</>}</main>}
-    {current && <Dialog title={current.role + ' · ' + current.company} close={() => setDetailId('')}><div className="lead-detail-modal"><JobDetail key={current.id} job={current} status={status(current)} change={change} notify={msg => showToast(msg, 'info')}/></div></Dialog>}
+    {current && <Dialog title={current.role + ' · ' + current.company} close={() => setDetailId('')}><div className="lead-detail-modal"><JobDetail key={current.id} job={current} status={status(current)} change={change} candidateSkills={demoSkills} onAddSkill={addDemoSkill} notify={msg => showToast(msg, 'info')}/></div></Dialog>}
     <footer><Brand/><a className="textlink" href="#discover">Browse open roles</a><span>Social-to-application workspace</span></footer>
     <ToastHost/>
     {modal === 'reset' && <Dialog title="Reset the demo queue?" close={() => setModal(null)}><p>Return all six sample leads to the morning queue and clear their application statuses.</p><div className="actions"><button onClick={() => setModal(null)}>Cancel</button><button className="primary" onClick={() => { setEntries({}); setDetailId(''); setModal(null); showToast('Sample queue restored.', 'success') }}>Restore sample queue</button></div></Dialog>}

@@ -4,6 +4,7 @@ import { verifyTailoredCv } from '../dist/lib/cvVerifier.js';
 import { buildCanonicalLatexPreview, checkAtsParseability } from '../dist/lib/atsChecker.js';
 import { shouldQueueAsyncExtraction } from '../dist/lib/capture.js';
 import { buildCandidateEmbeddingText, toPgVectorLiteral } from '../dist/lib/embeddings.js';
+import { mergeCandidateSkill } from '../dist/lib/matching.js';
 
 const canonicalProfile = {
   skills: ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Docker'],
@@ -202,4 +203,14 @@ test('buildCandidateEmbeddingText and toPgVectorLiteral format 768-dim vectors c
   assert.match(txt, /JUNIOR/);
   assert.equal(toPgVectorLiteral([0.1, -0.25]), '[0.1000000,-0.2500000]');
   assert.throws(() => toPgVectorLiteral([Number.NaN]));
+});
+
+test('mergeCandidateSkill deduplicates canonical skill aliases cleanly', () => {
+  const same = mergeCandidateSkill(['React', 'PostgreSQL'], 'ReactJS');
+  assert.equal(same.added, false);
+  assert.deepEqual(same.skills, ['React', 'PostgreSQL']);
+
+  const added = mergeCandidateSkill(['React', 'PostgreSQL'], 'AWS');
+  assert.equal(added.added, true);
+  assert.deepEqual(added.skills, ['React', 'PostgreSQL', 'AWS']);
 });

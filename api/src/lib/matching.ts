@@ -59,9 +59,19 @@ const adjacentSkills: Record<string, string[]> = {
 
 const skillScanRegex = /\b(?:React(?:\.js)?|TypeScript|JavaScript|Next\.js|Node\.js|Angular|Vue(?:\.js)?|Svelte|Python|Java|Go|Golang|Rust|Ruby|Rails|PHP|Laravel|Swift|Kotlin|Flutter|React Native|Django|FastAPI|Flask|Spring(?:\s+Boot)?|Express|GraphQL|REST|HTML|CSS|Tailwind(?:\s*CSS)?|Redux|SQL|PostgreSQL|MySQL|SQLite|MongoDB|Redis|Kafka|RabbitMQ|Docker|Kubernetes|Terraform|AWS|GCP|Azure|Linux|Git|CI\/CD|Playwright|Cypress|Jest|PyTorch|TensorFlow|Figma|Excel|Salesforce|UI\/UX|Design systems|Accessibility|Testing|APIs)\b/gi;
 
-function skillKey(value: string) {
+export function skillKey(value: string) {
   const key = value.trim().toLowerCase().replace(/\.(?=js$)/, '');
   return aliases[key] ?? key;
+}
+
+export function mergeCandidateSkill(existingSkills: string[], newSkill: string): { skills: string[]; added: boolean } {
+  const cleaned = newSkill.trim();
+  if (!cleaned) return { skills: existingSkills, added: false };
+  const target = skillKey(cleaned);
+  if (existingSkills.some(s => skillKey(s) === target)) {
+    return { skills: existingSkills, added: false };
+  }
+  return { skills: [...existingSkills, cleaned], added: true };
 }
 
 const genericRoleWords = new Set(['engineer', 'manager', 'specialist', 'analyst', 'designer', 'lead', 'of', 'and', 'the', 'for', 'with']);

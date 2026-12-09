@@ -101,7 +101,7 @@ function ProfileEditor({ profile, saved, close }: { profile: Profile, saved: (va
           <section><h3>Contact details</h3><div className="edit-columns">{contactFields.slice(0, 4).map(contactInput)}</div></section>
           <section><h3>Job preferences &amp; experience</h3>
             <div className="edit-columns">
-              <label>Experience level<select name="experienceLevel" defaultValue={p.experienceLevel}>{['UNKNOWN','INTERN','FRESHER','JUNIOR','MID','SENIOR'].map(level =>
+              <label>Experience level<select name="experienceLevel" defaultValue={p.experienceLevel}>{['UNKNOWN','INTERN','FRESHER','JUNIOR','MID','SENIOR','STAFF'].map(level =>
                 <option key={level} value={level}>{level === 'UNKNOWN' ? 'Unspecified' : level[0] + level.slice(1).toLowerCase()}</option>)}</select></label>
               <label>Years of experience<input type="number" name="yearsOfExperience" min={0} max={100} step={1} defaultValue={p.yearsOfExperience ?? ''}/></label>
               <label>Target roles (one per line)<textarea name="targetRoles" rows={3} defaultValue={p.targetRoles.join('\n')}/></label>
@@ -281,6 +281,26 @@ export function Personal({ tab }: { tab: string }) {
     } catch (e) { showToast(message(e), 'error') }
     finally { setRefreshing(false) }
   }
+  async function addProfileSkill(skill: string, leadId?: string) {
+    try {
+      const res = await request<{ profile: Profile; added: boolean; updatedLead: Lead | null }>(
+        'workspace/profile/skills',
+        'POST',
+        { skill, leadId },
+      )
+      setProfile(res.profile)
+      if (res.updatedLead) {
+        setLeads(old => old.map(l => (l.jobLead.id === res.updatedLead!.jobLead.id ? res.updatedLead! : l)))
+      }
+      if (res.added) {
+        void request<Lead[]>(leadsPath).then(setLeads).catch(() => {})
+      }
+      showToast(res.added ? `Added "${skill}" to your profile.` : `"${skill}" is already in your profile.`, 'success')
+    } catch (e) {
+      showToast(message(e), 'error')
+      throw e
+    }
+  }
   const current = tabs.find(t => t.id === tab) || tabs[0]
   const isLeadTab = tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'applied'
   const signOut = account ? async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { showToast(message(e), 'error') } } : undefined
@@ -297,7 +317,7 @@ export function Personal({ tab }: { tab: string }) {
       {tab !== 'profile' && !hasKey && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> (or configure <code>GEMINI_API_KEY</code> in <code>.env</code>) to parse resumes, capture social leads, and build tailored CVs.</p>}
       {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey}/> : <>{capture && <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture onAsyncTask={taskId => { setCapture(false); setExtractingTask(taskId); showToast('Queued Reel for background extraction…', 'info') }} saved={async res => { setLeads(await request(leadsPath)); setCapture(false); showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success') }}/></Dialog>}
       {extractingTask && <div className="loader-banner" role="status"><Loader2 size={16} className="spin"/><span>Extracting Reel details in the background…</span></div>}
-      <LiveLeads key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null} : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))}/></>}
+      <LiveLeads key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null} : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill}/></>}
     </>}
     {account && <ApplyBotWidget hasProfile={Boolean(profile?.parsedJson)} jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))}/>}
   </main>

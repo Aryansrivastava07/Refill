@@ -20,7 +20,15 @@
 .skill-list li { display: inline-flex; align-items: center; gap: .3rem; max-width: 100%; background: var(--soft); color: var(--green); padding: .23rem .65rem; border-radius: 6px; font-size: .9rem; }
 .skill-list li.skill-matched { background: var(--accent); color: var(--green); border: 1.5px solid var(--green); font-weight: 650; }
 .skill-list li.skill-unmatched { background: var(--card); color: var(--sub); border: 1px solid var(--line); }
+.skill-list li.skill-interactive { padding: 0; background: transparent; border: 0; }
+.skill-add-btn {
+  display: inline-flex; align-items: center; gap: .3rem; min-height: 0; padding: .23rem .65rem;
+  border-radius: 6px; font-size: .9rem; font-weight: 500;
+  background: var(--card); color: var(--sub); border: 1px dashed var(--line);
+}
+.skill-add-btn:hover:not(:disabled) { border-style: solid; border-color: var(--green); background: var(--soft); color: var(--green); }
 .skill-legend { font-size: .82rem; font-weight: 600; color: var(--green); margin: 0 0 .55rem; }
+.skill-legend-hint { font-weight: 500; color: var(--sub); }
 .project-list { list-style: disc; padding-left: 1.15rem; }
 .project-list li + li { margin-top: .4rem; }
 .candidate-grid summary { cursor: pointer; font-weight: 650; }

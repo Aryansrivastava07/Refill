@@ -10,7 +10,8 @@ import { isSharedPostUrl } from '../lib/publicPost.js';
 import { aiRankJobs } from '../lib/aiMatching.js';
 import { jobDetails } from '../lib/jobDetails.js';
 import { leadKey } from '../lib/leadKey.js';
-import { basicDraft, candidateForRank, rank, resolveKey, syncUserQueue, wakeSnoozed } from '../lib/queue.js';
+import { mergeCandidateSkill, rank } from '../lib/matching.js';
+import { basicDraft, candidateForRank, resolveKey, syncUserQueue, wakeSnoozed } from '../lib/queue.js';
 import { eligibleQueueItems, minimumMatch, morningSelection, queueOrder } from '../lib/morningQueue.js';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -95,6 +96,53 @@ workspace.post('/profile', aiLimit, body, handle(async (req, res) => {
   await persistCandidateEmbedding(userId, key);
   await syncUserQueue(userId);
   res.json(saved);
+}));
+workspace.post('/profile/skills', express.json({ limit: '4kb' }), handle(async (req, res) => {
+  const { skill, leadId } = z.object({
+    skill: z.string().trim().min(1).max(80),
+    leadId: z.string().trim().min(1).max(128).optional(),
+  }).strict().parse(req.body);
+  const userId = res.locals.user.id;
+  const current = await prisma.candidateProfile.findUnique({
+    where: { userId },
+    select: { id: true, skills: true, parsedJson: true },
+  });
+  if (!current) throw new HttpError(409, 'Add your resume in Profile & Resume first before saving skills.');
+
+  const parsedObj = current.parsedJson && typeof current.parsedJson === 'object'
+    ? ({ ...(current.parsedJson as Record<string, unknown>) })
+    : {};
+  const existingParsedSkills = Array.isArray(parsedObj.skills)
+    ? parsedObj.skills.filter((s): s is string => typeof s === 'string')
+    : [];
+  const mergedTop = mergeCandidateSkill(current.skills, skill);
+  const mergedJson = mergeCandidateSkill(existingParsedSkills.length ? existingParsedSkills : current.skills, skill);
+  const added = mergedTop.added || mergedJson.added;
+  const nextSkills = mergedTop.added ? mergedTop.skills : mergedJson.skills;
+  const nextParsed = { ...parsedObj, skills: nextSkills };
+
+  const saved = added
+    ? await prisma.candidateProfile.update({
+        where: { userId },
+        data: { skills: nextSkills, parsedJson: nextParsed },
+        select: profileView,
+      })
+    : await prisma.candidateProfile.findUniqueOrThrow({ where: { userId }, select: profileView });
+
+  if (added) {
+    const key = await userKey(userId).catch(() => undefined);
+    void persistCandidateEmbedding(userId, key);
+    await syncUserQueue(userId, { skipAi: true });
+  }
+
+  const updatedLeadRow = leadId
+    ? await prisma.queueItem.findFirst({ where: { userId, jobLeadId: leadId }, select: leadSelect })
+    : null;
+  const updatedLead = updatedLeadRow
+    ? { ...updatedLeadRow, jobLead: jobDetails(updatedLeadRow.jobLead) }
+    : null;
+
+  res.json({ profile: saved, added, updatedLead });
 }));
 const cvResponseSchema = z.object({
   cv: z.string().trim().min(1).max(40000),
@@ -261,6 +309,7 @@ const leadSelect = {
   status: true, appliedAt: true, matchScore: true, matchReason: true, coldEmailSubject: true, coldEmailBody: true, referralDmBody: true,
   jobLead: { select: {
     ownerId: true, rawSourceText: true, summary: true, experienceText: true, compensation: true,
+    normalizedRole: true, minYearsExp: true, maxYearsExp: true, salaryMinLpa: true, salaryMaxLpa: true,
     id: true, company: true, role: true, location: true, sourceType: true, sourceUrl: true, applyUrl: true, skills: true,
     linkStatus: true, attribution: true, eligibility: true, deadline: true, recruiterEmail: true, workMode: true, experienceLevel: true,
   } },
