@@ -106,8 +106,21 @@ async function generate(key: string, request: object, modelOverride?: string) {
   if (!candidate || candidate.finishReason !== 'STOP') throw new HttpError(422, 'Gemini could not complete extraction. Try a shorter or clearer source.');
   const text = candidate.content?.parts.filter(p => !p.thought).map(p => p.text || '').join('').trim();
   if (!text) throw new HttpError(422, 'No readable content was returned.');
-  const groundingUrls = (candidate.groundingMetadata?.groundingChunks || []).map(c => c.web?.uri).filter((u): u is string => Boolean(u));
-  return { text, urls: candidate.urlContextMetadata?.urlMetadata || [], groundingUrls };
+  const groundingChunks = (candidate.groundingMetadata?.groundingChunks || [])
+    .flatMap(c => (c.web?.uri ? [{ uri: c.web.uri, title: c.web.title || '' }] : []));
+  const groundingUrls = groundingChunks.map(c => c.uri);
+  return { text, urls: candidate.urlContextMetadata?.urlMetadata || [], groundingUrls, groundingChunks };
+}
+
+export type GroundingChunk = { uri: string; title: string };
+
+/** Runs a grounded Gemini text request backed by live Google Search results. */
+export async function searchGroundedText(key: string, systemInstruction: string, prompt: string) {
+  return generate(key, {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    tools: [{ google_search: {} }],
+  });
 }
 
 function sameOriginOrPath(retrievedUrl: string, requestedUrl: string) {

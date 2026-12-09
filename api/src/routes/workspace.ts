@@ -13,6 +13,7 @@ import { leadKey } from '../lib/leadKey.js';
 import { mergeCandidateSkill, rank } from '../lib/matching.js';
 import { basicDraft, candidateForRank, resolveKey, syncUserQueue, wakeSnoozed } from '../lib/queue.js';
 import { eligibleQueueItems, minimumMatch, morningSelection, queueOrder } from '../lib/morningQueue.js';
+import { findReferralContacts } from '../lib/referralFinder.js';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
@@ -602,4 +603,51 @@ workspace.delete('/leads/:id', handle(async (req, res) => {
   });
   if (!deleted) throw new HttpError(404, 'Lead not found.');
   res.sendStatus(204);
+}));
+const referralLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 20,
+  keyGenerator: (_req, res) => res.locals.user.id,
+  message: { error: 'Please wait a minute before searching for more referral contacts.' },
+});
+workspace.post('/referrals/search', referralLimit, express.json({ limit: '8kb' }), handle(async (req, res) => {
+  const userId = res.locals.user.id;
+  const input = z.object({
+    company: z.string().trim().min(1).max(120),
+    role: z.string().trim().min(1).max(160),
+    location: z.string().trim().max(120).optional(),
+    refresh: z.boolean().optional(),
+  }).strict().parse(req.body);
+
+  const [geminiKey, user] = await Promise.all([
+    userKey(userId).catch(() => undefined),
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        name: true,
+        profile: { select: { fullName: true, experienceLevel: true, yearsOfExperience: true, skills: true, parsedJson: true } },
+      },
+    }),
+  ]);
+  const rawProjects = user?.profile?.parsedJson && typeof user.profile.parsedJson === 'object'
+    ? (user.profile.parsedJson as { projects?: unknown }).projects
+    : undefined;
+  const projects = Array.isArray(rawProjects)
+    ? rawProjects.filter((p): p is string => typeof p === 'string').slice(0, 5)
+    : [];
+
+  res.json(await findReferralContacts({
+    company: input.company,
+    role: input.role,
+    location: input.location,
+    refresh: input.refresh,
+    geminiKey,
+    candidate: user ? {
+      fullName: user.profile?.fullName || user.name,
+      experienceLevel: user.profile?.experienceLevel,
+      yearsOfExperience: user.profile?.yearsOfExperience,
+      skills: user.profile?.skills || [],
+      projects,
+    } : undefined,
+  }));
 }));

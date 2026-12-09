@@ -8,6 +8,7 @@ import { applyRouteSeo } from './lib/seo'
 
 import { Personal } from './Personal'
 import { Dialog } from './Dialog'
+import { ReferralFinderPanel } from './ReferralFinderPanel'
 
 import { WorkspaceNav, tabs } from './WorkspaceNav'
 import { ApiError, request } from './lib/api'
@@ -71,6 +72,7 @@ function JobDetail({ job, status, change, notify, candidateSkills, onAddSkill }:
     <div className="segments"><button aria-pressed={kind === 'email'} onClick={() => setKind('email')}>Cold email</button><button aria-pressed={kind === 'referral'} onClick={() => setKind('referral')}>Referral DM</button></div>
     <div className="draft">{kind === 'email' ? <><strong>{draft.subject}</strong><p>{draft.body}</p></> : <p>{draft.referral}</p>}</div>
     <div className="actions compact">{kind === 'email' && <><a href={draft.gmail} target="_blank" rel="noreferrer" className="button"><Mail/>Open in Gmail</a><button onClick={() => copy(draft.subject + '\n\n' + draft.body)}><Clipboard/>Copy email</button></>}<button onClick={() => copy(draft.referral)}><Clipboard/>Copy Referral DM</button></div>
+    <ReferralFinderPanel company={job.company} role={job.role} location={job.location} personal={false} autoLoad onCopy={copy}/>
     <div className="decision"><a className="button" href={job.portal} target="_blank" rel="noreferrer"><ExternalLink/>Apply on Portal</a>{status === 'Queued' ? <><button className="primary" onClick={() => change('Applied')}><Check/>Mark Applied</button><button onClick={() => change('Skipped')}>Skip</button><button onClick={() => change('Snoozed')}><Clock3/>Snooze 24h</button></> : <button onClick={() => change('Queued')}>Return to queue</button>}</div>
     <small>Demo portal links open company career pages.</small>
   </article>

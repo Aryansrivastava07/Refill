@@ -270,3 +270,77 @@ dialog[open]:has(.cv-builder), dialog[open]:has(.lead-detail-modal) {
 .floating-bot-output { display: grid; gap: .55rem; padding-top: .65rem; border-top: 1px solid var(--line); }
 .floating-bot-warn { margin: 0; font-size: .82rem; color: #8c4119; }
 :root[data-theme=dark] .floating-bot-warn { color: #f6b896; }
+
+.referral-finder {
+  margin-block: 1rem;
+  padding: .95rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  display: grid;
+  gap: .75rem;
+}
+.referral-head { align-items: flex-start; gap: .75rem; }
+.referral-head h3 { display: inline-flex; align-items: center; gap: .4rem; margin: 0; font-size: 1rem; color: var(--green); }
+.referral-sub { margin: .2rem 0 0; font-size: .82rem; }
+.referral-status { padding: .35rem 0; font-size: .86rem; }
+.referral-notice { margin: 0; font-size: .82rem; color: var(--sub); line-height: 1.4; }
+.referral-filters { display: flex; flex-wrap: wrap; gap: .4rem; }
+.referral-filter-btn[aria-pressed=true] {
+  background: var(--accent);
+  color: var(--green);
+  border-color: var(--green);
+  font-weight: 650;
+}
+.referral-contact-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .65rem;
+}
+.referral-person-card {
+  padding: .75rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  display: grid;
+  gap: .6rem;
+}
+.referral-person-top { display: flex; align-items: flex-start; gap: .7rem; min-width: 0; }
+.referral-avatar {
+  width: 2.35rem;
+  height: 2.35rem;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+}
+.referral-avatar-fallback {
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  color: var(--green);
+  font-weight: 700;
+  font-size: .85rem;
+}
+.referral-person-meta { min-width: 0; flex: 1 1 auto; display: grid; gap: .2rem; }
+.referral-person-title { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.referral-person-title strong { font-size: .95rem; overflow-wrap: anywhere; }
+.referral-cat { font-size: .72rem; padding: .12rem .45rem; }
+.referral-cat-manager { background: var(--accent); color: var(--green); border: 1px solid var(--green); }
+.referral-cat-peer { background: var(--soft); color: var(--green); }
+.referral-cat-recruiter { background: color-mix(in srgb, #2e6f95 14%, var(--card)); color: var(--ink); border: 1px solid color-mix(in srgb, #2e6f95 45%, var(--line)); }
+.referral-verified { display: inline-flex; align-items: center; gap: .2rem; font-size: .72rem; padding: .12rem .45rem; }
+.referral-headline { margin: 0; font-size: .85rem; color: var(--ink); line-height: 1.38; overflow-wrap: anywhere; }
+.referral-meta-row { margin: 0; font-size: .78rem; color: var(--sub); display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
+.referral-meta-row span { display: inline-flex; align-items: center; gap: .22rem; }
+.referral-person-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.referral-search-box {
+  padding-top: .65rem;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: .45rem;
+}
+.referral-search-title { font-size: .8rem; font-weight: 600; color: var(--sub); }
+.referral-links-row { display: flex; flex-wrap: wrap; gap: .4rem; }

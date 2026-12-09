@@ -17,6 +17,7 @@ import { prisma } from './lib/prisma.js';
 import { classifyJobRegion, selectIndiaPreferredMix } from './lib/indiaPreference.js';
 import { jobDetails } from './lib/jobDetails.js';
 import { naturalLanguageJobSearch } from './lib/nlSearch.js';
+import { findReferralContacts } from './lib/referralFinder.js';
 import { claimTelegramTransport, effectiveWebhookOrigin } from './lib/telegram.js';
 import { handle } from './middleware/errorHandler.js';
 export function createApp() {
@@ -129,6 +130,16 @@ export function createApp() {
     }).strict().parse(req.body);
     const geminiKey = await optionalGeminiKey(req);
     res.json(await naturalLanguageJobSearch({ query, forceWeb, geminiKey }));
+  }));
+  app.post('/api/discovery/referrals', searchLimit, handle(async (req, res) => {
+    const body = z.object({
+      company: z.string().trim().min(1).max(120),
+      role: z.string().trim().min(1).max(160),
+      location: z.string().trim().max(120).optional(),
+      refresh: z.boolean().optional(),
+    }).strict().parse(req.body);
+    const geminiKey = await optionalGeminiKey(req);
+    res.json(await findReferralContacts({ ...body, geminiKey }));
   }));
   app.get(['/', '/healthz'], (_req, res) => {
     res.status(200).json({ ok: true, service: 'refill-api', version: '2.0.0' });

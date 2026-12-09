@@ -4,6 +4,7 @@ import { CvBuilder } from './CvBuilder'
 import { Dialog } from './Dialog'
 import { JobFacts, MatchDetails, matchedSkillSet, normalizeSkillKey, type Facts } from './JobFacts'
 import { emptyJobFilters, JobFiltersBar, matchesJobFilters, countActiveFilters, type JobFilterState } from './JobFilters'
+import { ReferralFinderPanel } from './ReferralFinderPanel'
 import { WorkspaceNav } from './WorkspaceNav'
 import { request } from './lib/api'
 import { showToast } from './Toast'
@@ -378,6 +379,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
         </div>
         <div className="role-head"><CompanyMonogram company={detail.company}/><div><h2>{detail.role}</h2><span>{detail.company}{detail.location ? ' · ' + detail.location : ''}</span></div></div>
         <JobFacts {...detail} candidateSkills={candidateSkills} onAddSkill={personal ? addPublicSkill : undefined}/>
+        <ReferralFinderPanel company={detail.company} role={detail.role} location={detail.location} personal={Boolean(personal)} autoLoad/>
         <div className="modal-footer-split">
           <div><Links job={detail}/></div>
           {personal && (savedIds[detail.id] !== undefined
@@ -471,6 +473,7 @@ function LeadDetailView({
     <MatchDetails score={lead.matchScore} reason={lead.matchReason}/>
     {j.eligibility && j.eligibility !== j.location && <p className="meta"><strong>Eligibility:</strong> {j.eligibility}</p>}
     {lead.coldEmailBody && <OutreachBox lead={lead} copy={onCopy}/>}
+    <ReferralFinderPanel company={j.company} role={j.role} location={j.location} personal autoLoad onCopy={onCopy}/>
     <div className="detail-footer">
       <div className="actions">
         {lead.status === 'QUEUED' ? <>
