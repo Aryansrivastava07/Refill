@@ -29,7 +29,9 @@ def main(argv: list[str] | None = None) -> int:
     crawl_cmd.add_argument("--max-llm", type=int, default=None, help="Override MAX_LLM_ENRICH_PER_RUN cap")
 
     reel_cmd = sub.add_parser("reel-worker", help="Process pending IngestionTask rows")
-    reel_cmd.add_argument("--once", action="store_true", help="Process at most one task and exit")
+    reel_mode = reel_cmd.add_mutually_exclusive_group()
+    reel_mode.add_argument("--once", action="store_true", help="Process at most one task and exit")
+    reel_mode.add_argument("--drain", action="store_true", help="Process queued reels until the queue is empty, then exit")
     reel_cmd.add_argument("--interval", type=float, default=3.0, help="Poll interval seconds")
 
     args = parser.parse_args(argv)
@@ -38,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2, default=str))
         return 0
     if args.command == "reel-worker":
-        count = asyncio.run(run_reel_worker(once=args.once, poll_interval_sec=args.interval))
+        count = asyncio.run(run_reel_worker(once=args.once, poll_interval_sec=args.interval, drain=args.drain))
         print(json.dumps({"processed": count}))
         return 0
     return 1

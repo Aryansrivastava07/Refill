@@ -305,12 +305,23 @@ class WorkerDB:
     def claim_ingestion_task(self) -> dict[str, Any] | None:
         with self.connection() as conn:
             with conn.cursor() as cur:
+                # A runner may stop between claiming a reel and committing its lead.
+                cur.execute(
+                    """
+                    UPDATE "IngestionTask"
+                    SET status = CASE WHEN attempts < "maxAttempts" THEN 'PENDING'::"IngestionTaskStatus"
+                                      ELSE 'FAILED'::"IngestionTaskStatus" END,
+                        "errorMessage" = 'Extraction worker timed out.', "updatedAt" = NOW()
+                    WHERE "taskType" = 'REEL_EXTRACT' AND status = 'PROCESSING'
+                      AND "updatedAt" < NOW() - INTERVAL '30 minutes'
+                    """
+                )
                 cur.execute(
                     """
                     WITH next_task AS (
                       SELECT id
                       FROM "IngestionTask"
-                      WHERE status = 'PENDING'::"IngestionTaskStatus"
+                      WHERE "taskType" = 'REEL_EXTRACT' AND status = 'PENDING'::"IngestionTaskStatus"
                         AND attempts < "maxAttempts"
                       ORDER BY "createdAt" ASC
                       FOR UPDATE SKIP LOCKED
@@ -339,37 +350,21 @@ class WorkerDB:
             "max_attempts": row[5],
         }
 
-    def complete_ingestion_task(self, task_id: str, lead_id: str) -> None:
-        with self.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE "IngestionTask"
-                    SET status = 'COMPLETED'::"IngestionTaskStatus",
-                        "resultLeadId" = %s,
-                        "errorMessage" = NULL,
-                        "updatedAt" = NOW()
-                    WHERE id = %s
-                    """,
-                    (lead_id, task_id),
-                )
-            conn.commit()
-
-    def fail_ingestion_task(self, task_id: str, message: str, retryable: bool = False) -> None:
+    def fail_ingestion_task(self, task_id: str, attempt: int, message: str) -> None:
         with self.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     UPDATE "IngestionTask"
                     SET status = CASE
-                          WHEN %s AND attempts < "maxAttempts" THEN 'PENDING'::"IngestionTaskStatus"
+                          WHEN attempts < "maxAttempts" THEN 'PENDING'::"IngestionTaskStatus"
                           ELSE 'FAILED'::"IngestionTaskStatus"
                         END,
                         "errorMessage" = %s,
                         "updatedAt" = NOW()
-                    WHERE id = %s
+                    WHERE id = %s AND status = 'PROCESSING' AND attempts = %s
                     """,
-                    (retryable, message[:1000], task_id),
+                    (message[:1000], task_id, attempt),
                 )
             conn.commit()
 
@@ -401,10 +396,18 @@ class WorkerDB:
             "parsed_json": row[8] or {},
         }
 
-    def upsert_user_lead(self, user_id: str, job: CanonicalJob, match_score: int, match_reason: str, draft: dict[str, str]) -> str:
+    def save_ingestion_result(self, task: dict[str, Any], job: CanonicalJob, match_score: int, match_reason: str, draft: dict[str, str]) -> str:
+        user_id = task["user_id"]
         now = datetime.now(timezone.utc)
         with self.connection() as conn:
             with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT id FROM "IngestionTask"
+                       WHERE id = %s AND "userId" = %s AND status = 'PROCESSING' AND attempts = %s FOR UPDATE""",
+                    (task["id"], user_id, task["attempts"]),
+                )
+                if not cur.fetchone():
+                    raise RuntimeError("Extraction task is no longer assigned to this worker.")
                 new_id = _generate_cuid()
                 vec_value = _vector_literal(job.embedding)
                 cur.execute(
@@ -476,6 +479,11 @@ class WorkerDB:
                         queue_id, user_id, lead_id, match_score, match_reason,
                         draft.get("subject", ""), draft.get("body", ""), draft.get("referral", ""),
                     ),
+                )
+                cur.execute(
+                    """UPDATE "IngestionTask" SET status = 'COMPLETED', "resultLeadId" = %s,
+                              "errorMessage" = NULL, "updatedAt" = NOW() WHERE id = %s""",
+                    (lead_id, task["id"]),
                 )
             conn.commit()
         return lead_id

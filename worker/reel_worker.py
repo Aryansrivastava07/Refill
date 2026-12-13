@@ -247,13 +247,17 @@ def process_ingestion_task(db: WorkerDB, task: dict[str, Any]) -> str:
     )
 
     det_meta = deterministic_parse(raw)
-    llm_meta = _extract_gemini_multimodal(
-        api_key,
-        f"Source URL: {canonical_url}\nContent:\n{combined_text}",
-        video_bytes if len(combined_text) < 120 else None,
-        video_mime,
-    )
-    meta = llm_meta or enrich_with_llm(raw, det_meta)
+    if video_bytes or combined_text.replace(raw_url, "").strip():
+        llm_meta = _extract_gemini_multimodal(
+            api_key,
+            f"Source URL: {canonical_url}\nContent:\n{combined_text}",
+            video_bytes if len(combined_text) < 120 else None,
+            video_mime,
+        )
+        meta = llm_meta or enrich_with_llm(raw, det_meta)
+    else:
+        meta = det_meta
+        meta.concise_summary = "Saved the original link. Add the caption in Social leads to extract hiring details."
 
     company = (meta.company or det_meta.company or "Instagram Reel")[:120]
     role = (meta.normalized_role or det_meta.normalized_role or "Saved Hiring Reel")[:140]
@@ -303,29 +307,32 @@ def process_ingestion_task(db: WorkerDB, task: dict[str, Any]) -> str:
         "body": f"Hi {company} team,\n\nI'm interested in the {role} opening.\n\nBest,\n{name}",
         "referral": f"Hi! I saw the {role} role at {company} and would appreciate connecting.",
     }
-    return db.upsert_user_lead(user_id, job, match_score, match_reason, draft)
+    return db.save_ingestion_result(task, job, match_score, match_reason, draft)
 
 
-async def run_reel_worker(once: bool = False, poll_interval_sec: float = 3.0) -> int:
+async def run_reel_worker(once: bool = False, poll_interval_sec: float = 3.0, drain: bool = False) -> int:
     db = WorkerDB()
     processed = 0
+    failed = 0
     try:
         while True:
             task = db.claim_ingestion_task()
             if task is None:
-                if once:
+                if drain and failed:
+                    raise RuntimeError(f"{failed} reel task(s) exhausted their retries.")
+                if once or drain:
                     return processed
                 await asyncio.sleep(poll_interval_sec)
                 continue
 
             try:
-                lead_id = await asyncio.to_thread(process_ingestion_task, db, task)
-                db.complete_ingestion_task(task["id"], lead_id)
+                await asyncio.to_thread(process_ingestion_task, db, task)
                 processed += 1
             except Exception as exc:
                 logger.exception("IngestionTask %s failed: %s", task["id"], exc)
-                retryable = task["attempts"] < task["max_attempts"]
-                db.fail_ingestion_task(task["id"], str(exc), retryable=retryable)
+                db.fail_ingestion_task(task["id"], task["attempts"], str(exc))
+                if task["attempts"] >= task["max_attempts"]:
+                    failed += 1
 
             if once:
                 return processed
