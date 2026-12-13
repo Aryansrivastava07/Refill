@@ -8,16 +8,17 @@ import { HttpError, handle } from '../middleware/errorHandler.js';
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 export const codeHash = (code: string) => createHmac('sha256', Buffer.from(env.ENCRYPTION_KEY,'hex')).update('telegram:' + code).digest('hex');
 export const integrations = Router();
+const telegramAvailable = Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET);
 integrations.get('/', handle(async (_req, res) => {
   const u = await prisma.user.findUniqueOrThrow({ where: { id: res.locals.user.id }, select: { digestEnabled: true, digestTimeIst: true, telegramChatId: true, extensionTokenHash: true } });
-  res.json({ digestEnabled: u.digestEnabled, digestTimeIst: u.digestTimeIst, telegramLinked: !!u.telegramChatId, extensionPaired: !!u.extensionTokenHash, botUsername: env.TELEGRAM_BOT_USERNAME });
+  res.json({ digestEnabled: u.digestEnabled, digestTimeIst: u.digestTimeIst, telegramLinked: !!u.telegramChatId, telegramAvailable, extensionPaired: !!u.extensionTokenHash, botUsername: env.TELEGRAM_BOT_USERNAME });
 }));
 integrations.put('/digest', express.json({ limit: '2kb' }), handle(async (req, res) => {
   const data = z.object({ digestEnabled: z.boolean(), digestTimeIst: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }).strict().parse(req.body);
   await prisma.user.update({ where: { id: res.locals.user.id }, data }); res.sendStatus(204);
 }));
 integrations.post('/telegram', handle(async (_req, res) => {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) throw new HttpError(503, 'Telegram is not available on this workspace yet.');
+  if (!telegramAvailable) throw new HttpError(503, 'Telegram pairing requires a bot token and webhook secret on the API server.');
   const expiresAt = new Date(Date.now() + 600000);
   for (let attempt = 0; attempt < 6; attempt++) {
     const code = randomInt(1000000).toString().padStart(6,'0');

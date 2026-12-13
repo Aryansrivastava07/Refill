@@ -10,9 +10,14 @@
   "scripts": {
     "dev:api": "npm --workspace=api run dev",
     "dev:web": "npm --workspace=web run dev",
+    "worker": "npm --workspace=api run worker",
     "build": "npm --workspace=api run build && npm --workspace=web run build",
     "typecheck": "npm --workspace=api run typecheck && npm --workspace=web run typecheck",
     "db:generate": "npm --workspace=api run db:generate",
     "db:push": "npm --workspace=api run db:push"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.17",
+    "@neon/env": "^2.1.20"
   }
 }

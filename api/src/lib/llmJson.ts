@@ -8,7 +8,7 @@ export function sanitizeLlmJsonString(raw: string): string {
   let cleaned = raw.trim();
 
   // Remove fenced markdown blocks if present
-  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const fenceMatch = cleaned.match(/^```(?:json)?\s*([\s\S]*)```\s*$/i);
   if (fenceMatch?.[1]) {
     cleaned = fenceMatch[1].trim();
   }
@@ -36,33 +36,27 @@ export function sanitizeLlmJsonString(raw: string): string {
 
 export type LlmParseResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: string; rawPreview: string };
+  | { ok: false; fields: string[] };
 
 /**
  * Safely parses and validates LLM JSON output against a Zod schema.
  * Never throws; returns a typed discriminated union so callers avoid 500 errors.
  */
-export function parseLlmJson<T>(raw: string, schema: z.ZodType<T>): LlmParseResult<T> {
+export function parseLlmJson<T>(raw: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): LlmParseResult<T> {
   const sanitized = sanitizeLlmJsonString(raw);
-  const rawPreview = sanitized.slice(0, 200);
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(sanitized);
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? `Invalid JSON: ${err.message}` : 'Invalid JSON from model',
-      rawPreview,
-    };
+  } catch {
+    return { ok: false, fields: [] };
   }
 
   const result = schema.safeParse(parsed);
   if (!result.success) {
     return {
       ok: false,
-      error: result.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`).join('; '),
-      rawPreview,
+      fields: [...new Set(result.error.issues.map(issue => issue.path.join('.') || 'record'))],
     };
   }
 

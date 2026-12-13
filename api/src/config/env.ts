@@ -1,7 +1,12 @@
 import dotenv from 'dotenv';
 import { fileURLToPath } from 'node:url';
-dotenv.config({ path: [fileURLToPath(new URL('../../../.env', import.meta.url)), fileURLToPath(new URL('../../.env', import.meta.url))] });
 import { z } from 'zod';
+
+dotenv.config({
+  path: ['../../../.env.local', '../../../.env', '../../.env'].map((path) =>
+    fileURLToPath(new URL(path, import.meta.url)),
+  ),
+});
 
 const boolFlag = (defaultValue: boolean) =>
   z

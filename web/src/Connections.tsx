@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { request } from './lib/api'
-type Settings = { telegramLinked: boolean, extensionPaired: boolean, digestEnabled: boolean, digestTimeIst: string, botUsername: string }
+type Settings = { telegramAvailable: boolean, telegramLinked: boolean, extensionPaired: boolean, digestEnabled: boolean, digestTimeIst: string, botUsername: string }
 export function Connections() {
   const [settings, setSettings] = useState<Settings>()
   const [code, setCode] = useState('')
@@ -18,8 +18,8 @@ export function Connections() {
   if (!settings) return <section className="panel"><p role="status">{message || 'Loading connections…'}</p>{message && <button onClick={() => run(refresh)}>Retry</button>}</section>
   return <><article className="panel"><h2>Telegram</h2><p>{settings.telegramLinked ? 'Forward hiring posts and Reel links to your linked bot chat.' : 'Link a private bot chat to capture forwarded posts and receive your digest.'}</p>
     {settings.telegramLinked ? <button disabled={pending} onClick={() => run(async () => { await request(path + '/telegram','DELETE'); setCode('') })}>Disconnect Telegram</button> : <>
-    <button disabled={pending} onClick={() => run(async () => { const result = await request<{code:string}>(path + '/telegram','POST'); setCode(result.code) })}>Generate linking code</button>
-    {code && <p>Send <strong>{code}</strong> to {settings.botUsername ? <a className="textlink" href={'https://t.me/' + settings.botUsername} target="_blank" rel="noreferrer">@{settings.botUsername}</a> : 'your Refill bot'} within 10 minutes. <button onClick={() => run(refresh)}>Check link</button></p>}</>}</article>
+    {settings.telegramAvailable ? <button disabled={pending} onClick={() => run(async () => { const result = await request<{code:string}>(path + '/telegram','POST'); setCode(result.code) })}>Generate linking code</button> : <p>Telegram pairing requires a bot token and webhook secret on the API server.</p>}
+    {code && <p>Send <strong>{code}</strong> in a private chat within 10 minutes. {settings.botUsername && <a className="textlink" href={'https://t.me/' + settings.botUsername + '?start=' + code} target="_blank" rel="noreferrer">Open @{settings.botUsername} and press Start</a>} <button disabled={pending} onClick={() => run(refresh)}>Check link</button></p>}</>}</article>
     <article className="panel"><h2>Extension autofill</h2><p>Paste a pairing string into the Refill Chrome extension. It grants access to your profile contact fields.</p><div className="actions">
     <button disabled={pending} onClick={() => run(async () => { const {token} = await request<{token:string}>(path + '/extension','POST'); setPair(new URL(import.meta.env.VITE_API_URL || location.origin,location.href).origin + '#' + token) })}>{settings.extensionPaired ? 'Replace pairing string' : 'Pair extension'}</button>
     {settings.extensionPaired && <button disabled={pending} onClick={() => run(async () => { await request(path + '/extension','DELETE'); setPair('') })}>Revoke access</button>}</div>

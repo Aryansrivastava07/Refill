@@ -83,8 +83,16 @@ model User {
 
   sessions               Session[]
   profile                CandidateProfile?
+  resume                 SavedResume?
   ownedLeads             JobLead[]         @relation("UserOwnedLeads")
   queueItems             QueueItem[]
+}
+
+model SavedResume {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name String
+  content Bytes
 }
 
 model Session {

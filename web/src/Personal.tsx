@@ -28,7 +28,7 @@ function TaskForm({ submit, label, children, done }: { submit: (form: FormData) 
   async function run(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
-    const data = new FormData(form)
+    const data = new FormData(form, (event.nativeEvent as SubmitEvent).submitter)
     setBusy(true); setError(''); setSuccess(false)
     try { await submit(data); form.reset(); setSuccess(true) }
     catch (e) { setError(message(e)) }
@@ -47,19 +47,39 @@ export function AuthForm({ enter }: { enter: (user: Account) => void }) {
     </TaskForm></>
 }
 const nav = [{ id: 'queue', name: 'Queue', Icon: Inbox }, { id: 'leads', name: 'Leads', Icon: Bookmark }, { id: 'profile', name: 'Profile & Resume', Icon: UserRound }, { id: 'integrations', name: 'Integrations', Icon: Plug }]
-function Resume({ profile, update }: { profile: Profile | null, update: (profile: Profile) => void }) {
+function Resume({ profile, update, savedName, setSavedName }: { profile: Profile | null, update: (profile: Profile) => void, savedName: string | null, setSavedName: (name: string) => void }) {
+  const [editing, setEditing] = useState(false)
   const p = profile?.parsedJson
-  return <div className="integration-grid"><article className="panel"><FileText/><h2>{p ? 'Replace your resume' : 'Add your resume'}</h2>
-    <p>Send one resume to Gemini to extract your candidate profile.</p><TaskForm label="Parse resume" done="Candidate profile saved." submit={async data => {
+  return <div className="integration-grid"><article className="panel"><FileText/><h2>Your resume</h2>
+    {savedName && <p><a className="textlink" href={(import.meta.env.VITE_API_URL || '') + '/api/workspace/resume/download'}>Download {savedName}</a></p>}
+    <p>Save a copy, or send it to Gemini to replace your candidate profile.</p><TaskForm label="Save and parse resume" done="Resume saved." submit={async data => {
       const file = data.get('file') as File
-      const text = String(data.get('text')).trim()
-      if (Boolean(file.size) === Boolean(text)) throw Error('Choose one file or paste resume text.')
-      update(await request('workspace/profile', 'POST', file.size ? { file: await upload(file) } : { text }))
-    }}><label>PDF, DOCX or TXT · up to 4 MB<input name="file" type="file" accept=".pdf,.docx,.txt"/></label><label>Or paste resume text<textarea name="text" rows={6} maxLength={100000}/></label></TaskForm></article>
-    {p && <article className="panel"><h2>{p.fullName || 'Candidate profile'}</h2><small>{profile?.resumeFileName || 'Pasted resume'}</small><dl>{Object.entries({
+      const text = String(data.get('text'))
+      if (Boolean(file.size) === Boolean(text.trim())) throw Error('Choose one file or paste resume text.')
+      const payload = file.size ? { file: await upload(file) } : { text }
+      if (data.get('action') === 'save') await request('workspace/resume', 'PUT', payload)
+      else update(await request('workspace/profile', 'POST', payload))
+      setSavedName(file.size ? file.name : 'resume.txt')
+    }}><label>PDF, DOCX or TXT · up to 4 MB<input name="file" type="file" accept=".pdf,.docx,.txt"/></label><label>Or paste resume text<textarea name="text" rows={6} maxLength={100000}/></label><button type="submit" name="action" value="save">Save resume only</button></TaskForm></article>
+    <article className="panel"><h2>{p?.fullName || 'Candidate profile'}</h2><button onClick={() => setEditing(true)}>{p ? 'Edit profile' : 'Create profile'}</button>{p && <dl>{Object.entries({
       Contact: [p.email, p.phone, p.location], Experience: [p.experienceLevel, p.yearsOfExperience == null ? '' : p.yearsOfExperience + ' years'], 'Target roles': p.targetRoles,
       Skills: p.skills, Projects: p.projects, 'Work preferences': p.workModes, Links: [p.linkedinUrl, p.githubUrl, p.portfolioUrl],
-    }).map(([k, values]) => <div key={k}><dt>{k}</dt><dd>{values.filter(Boolean).join(' · ') || 'Unspecified'}</dd></div>)}</dl></article>}</div>
+    }).map(([k, values]) => <div key={k}><dt>{k}</dt><dd>{values.filter(Boolean).join(' · ') || 'Unspecified'}</dd></div>)}</dl>}</article>
+    {editing && <Dialog title="Edit candidate profile" close={() => setEditing(false)}><TaskForm label="Save profile" submit={async data => {
+      const lines = (key: string) => String(data.get(key) || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+      const years = data.get('yearsOfExperience')
+      update(await request('workspace/profile', 'PUT', { ...Object.fromEntries(data), yearsOfExperience: years ? Number(years) : null,
+        skills: lines('skills'), projects: lines('projects'), targetRoles: lines('targetRoles'), workModes: data.getAll('workModes') }))
+      setEditing(false)
+    }}>
+      {([['fullName','Full name'],['email','Email'],['phone','Phone'],['location','Location'],['linkedinUrl','LinkedIn URL'],['githubUrl','GitHub URL'],['portfolioUrl','Portfolio URL']] as const).map(([key,label]) =>
+        <label key={key}>{label}<input name={key} defaultValue={p?.[key] || ''} type={key === 'email' ? 'email' : key.endsWith('Url') ? 'url' : 'text'}/></label>)}
+      <label>Experience level<select name="experienceLevel" defaultValue={p?.experienceLevel || 'UNKNOWN'}>{['UNKNOWN','INTERN','FRESHER','JUNIOR','MID','SENIOR'].map(v => <option key={v}>{v}</option>)}</select></label>
+      <label>Years of experience<input name="yearsOfExperience" type="number" min="0" max="100" step="1" defaultValue={p?.yearsOfExperience ?? ''}/></label>
+      {([['skills','Skills'],['projects','Projects'],['targetRoles','Target roles']] as const).map(([key,label]) =>
+        <label key={key}>{label} (one per line)<textarea name={key} rows={3} defaultValue={p?.[key]?.join('\n') || ''}/></label>)}
+      <fieldset><legend>Work preferences</legend>{['REMOTE','HYBRID','ONSITE','UNKNOWN'].map(mode => <label key={mode}><input type="checkbox" name="workModes" value={mode} defaultChecked={p?.workModes?.includes(mode)}/>{mode}</label>)}</fieldset>
+    </TaskForm></Dialog>}</div>
 }
 function Capture({ saved }: { saved: () => Promise<void> }) {
   return <TaskForm label="Extract and save lead" submit={async data => {
@@ -76,12 +96,13 @@ function Keys({ account, update }: { account: Account, update: (a: Account) => v
     <TaskForm label={account.geminiKeyLast4 ? 'Replace key' : 'Save key'} done="Key saved." submit={async data => {
       const result = await request<Pick<Account, 'geminiKeyLast4'>>('workspace/key', 'PUT', { key: data.get('key') })
       update({ ...account, ...result })
-    }}><label>API key<input name="key" type="password" required minLength={16} maxLength={256} autoComplete="off"/></label></TaskForm>
+    }}><label>Google AI Studio API key<input name="key" type="password" required minLength={16} maxLength={1024} autoComplete="off"/></label></TaskForm>
     {account.geminiKeyLast4 && <TaskForm label="Remove key" submit={async () => { await request('workspace/key', 'DELETE'); update({ ...account, geminiKeyLast4: null }) }}/>}</article>
 }
 export function Personal({ tab }: { tab: string }) {
   const [account, setAccount] = useState<Account | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
+  const [savedName, setSavedName] = useState<string | null>(null)
   const [leads, setLeads] = useState<Lead[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -96,7 +117,10 @@ export function Personal({ tab }: { tab: string }) {
         const user = await request<Account>('auth/me')
         if (!active) return
         setAccount(user)
-        if (tab === 'profile') { const value = await request<Profile | null>('workspace/profile'); if (active) setProfile(value) }
+        if (tab === 'profile') {
+          const [value, resume] = await Promise.all([request<Profile | null>('workspace/profile'), request<{name: string} | null>('workspace/resume')])
+          if (active) { setProfile(value); setSavedName(resume?.name ?? null) }
+        }
         if (tab === 'queue' || tab === 'leads') { const value = await request<Lead[]>('workspace/leads'); if (active) setLeads(value) }
       } catch (e) {
         if (active) { if (e instanceof ApiError && e.status === 401) setAccount(null); else setError(message(e)) }
@@ -110,7 +134,7 @@ export function Personal({ tab }: { tab: string }) {
     <div className="workspace-title"><div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'queue' ? 'Morning queue' : current.name}</h1></div>{account && <button onClick={async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { setError(message(e)) } }}>Sign out</button>}</div>
     {loading ? <p role="status">Loading workspace…</p> : error ? <div className="panel"><p role="alert">{error}</p><button onClick={() => setReload(n => n + 1)}>Retry</button></div> : !account ? <div className="panel key-panel"><AuthForm enter={user => { setAccount(user); setReload(n => n + 1) }}/></div> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account} update={setAccount}/><Connections/></div> : <>
       {!account.geminiKeyLast4 && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> to parse resumes and capture leads.</p>}
-      {tab === 'profile' ? <Resume profile={profile} update={setProfile}/> : <>{capture ? <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture saved={async () => { setLeads(await request('workspace/leads')); setCapture(false); setNotice('Lead saved to your workspace.') }}/></Dialog> : <button onClick={() => setCapture(true)}><Plus/>Add Reel or Job URL</button>}
+      {tab === 'profile' ? <Resume profile={profile} update={setProfile} savedName={savedName} setSavedName={setSavedName}/> : <>{capture ? <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture saved={async () => { setLeads(await request('workspace/leads')); setCapture(false); setNotice('Lead saved to your workspace.') }}/></Dialog> : <button onClick={() => setCapture(true)}><Plus/>Add Reel or Job URL</button>}
       {notice && <p role="status">{notice}</p>}<LiveLeads leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status} : l))}/></>}
     </>}</main>
 }

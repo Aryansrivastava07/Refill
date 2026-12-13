@@ -5,7 +5,7 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { encryptSecret } from '../lib/crypto.js';
-import { candidateSchema, extract } from '../lib/gemini.js';
+import { candidateSchema, editableProfileSchema, extract } from '../lib/gemini.js';
 import { fileSchema, resumePart } from '../lib/uploads.js';
 import { handle, HttpError } from '../middleware/errorHandler.js';
 import { requireUser } from './auth.js';
@@ -18,7 +18,9 @@ const body = express.json({ limit: '6mb' });
 const aiLimit = rateLimit({ windowMs: 60000, limit: 10, keyGenerator: (_req, res) => res.locals.user.id, message: { error: 'Please wait a minute before parsing another item.' } });
 const keyResponse = { geminiKeyLast4: true } as const;
 workspace.put('/key', express.json({ limit: '2kb' }), handle(async (req, res) => {
-  const { key } = z.object({ key: z.string().trim().min(16).max(256).regex(/^[\w-]+$/) }).parse(req.body);
+  const { key } = z.object({
+    key: z.string().trim().min(16).max(1024).regex(/^[\w.-]+$/, 'Paste the Gemini API key from Google AI Studio without quotes or spaces.'),
+  }).parse(req.body);
   const { encrypted, last4 } = encryptSecret(key);
   res.json(await prisma.user.update({ where: { id: res.locals.user.id }, data: { geminiApiKeyEnc: encrypted, geminiKeyLast4: last4 }, select: keyResponse }));
 }));
@@ -28,8 +30,38 @@ workspace.delete('/key', handle(async (_req, res) => {
 workspace.get('/profile', handle(async (_req, res) => {
   res.json(await prisma.candidateProfile.findUnique({ where: { userId: res.locals.user.id }, select: { parsedJson: true, resumeFileName: true } }));
 }));
+const profileSelection = { parsedJson: true, resumeFileName: true } as const;
+workspace.put('/profile', body, handle(async (req, res) => {
+  const edited = editableProfileSchema.parse(req.body);
+  const { projects: _, ...fields } = edited;
+  const userId = res.locals.user.id;
+  const existing = await prisma.candidateProfile.findUnique({ where: { userId }, select: { rawResumeText: true } });
+  const data = { ...fields, parsedJson: { ...edited, rawResumeText: existing?.rawResumeText ?? '' } };
+  res.json(await prisma.candidateProfile.upsert({ where: { userId }, create: { userId, ...data }, update: data, select: profileSelection }));
+}));
+
+const resumeInput = z.union([z.object({ text: z.string().min(1).max(100000).refine(s => !!s.trim()) }).strict(), z.object({ file: fileSchema }).strict()]);
+function saveResume(userId: string, input: z.infer<typeof resumeInput>) {
+  const data = 'file' in input
+    ? { name: input.file.name, content: Buffer.from(input.file.base64, 'base64') }
+    : { name: 'resume.txt', content: Buffer.from(input.text, 'utf8') };
+  return prisma.savedResume.upsert({ where: { userId }, create: { userId, ...data }, update: data, select: { name: true } });
+}
+workspace.get('/resume', handle(async (_req, res) => {
+  res.json(await prisma.savedResume.findUnique({ where: { userId: res.locals.user.id }, select: { name: true } }));
+}));
+workspace.get('/resume/download', handle(async (_req, res) => {
+  const resume = await prisma.savedResume.findUnique({ where: { userId: res.locals.user.id } });
+  if (!resume) throw new HttpError(404, 'Save a resume first.');
+  res.attachment(resume.name.replace(/[\\/\x00-\x1f\x7f]/g, '_')).send(Buffer.from(resume.content));
+}));
+workspace.put('/resume', body, handle(async (req, res) => {
+  const input = resumeInput.parse(req.body);
+  if ('file' in input) await resumePart(input.file);
+  res.json(await saveResume(res.locals.user.id, input));
+}));
 workspace.post('/profile', aiLimit, body, handle(async (req, res) => {
-  const input = z.union([z.object({ text: z.string().trim().min(1).max(100000) }).strict(), z.object({ file: fileSchema }).strict()]).parse(req.body);
+  const input = resumeInput.parse(req.body);
   const userId = res.locals.user.id;
   const key = await userKey(userId);
   const part = 'file' in input ? await resumePart(input.file) : { text: input.text };
@@ -37,7 +69,11 @@ workspace.post('/profile', aiLimit, body, handle(async (req, res) => {
   if (!(parsed.fullName || parsed.skills.length || parsed.projects.length || parsed.email)) throw new HttpError(422, 'No candidate details were found in this resume.');
   const { projects: _, ...fields } = parsed;
   const data = { ...fields, parsedJson: parsed, rawResumeText: 'text' in part ? part.text : parsed.rawResumeText, resumeFileName: 'file' in input ? input.file.name : null };
-  res.json(await prisma.candidateProfile.upsert({ where: { userId }, create: { userId, ...data }, update: data, select: { parsedJson: true, resumeFileName: true } }));
+  const [profile] = await prisma.$transaction([
+    prisma.candidateProfile.upsert({ where: { userId }, create: { userId, ...data }, update: data, select: profileSelection }),
+    saveResume(userId, input),
+  ]);
+  res.json(profile);
 }));
 workspace.get('/leads', handle(async (_req, res) => {
   await wakeSnoozed(res.locals.user.id);
