@@ -24,7 +24,6 @@ jobs:
     steps:
       - name: Check for queued or interrupted reels
         id: queue
-        if: github.event_name == 'schedule'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
@@ -34,6 +33,8 @@ jobs:
                          WHERE "taskType" = 'REEL_EXTRACT' AND status IN ('PENDING', 'PROCESSING'));
           SQL
           )
+          # Push and manual runs also exercise the worker against an empty queue.
+          if [[ "$GITHUB_EVENT_NAME" != schedule ]]; then pending=t; fi
           echo "pending=$pending" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.queue.outputs.pending != 'f'
