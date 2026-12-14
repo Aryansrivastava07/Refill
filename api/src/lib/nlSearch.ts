@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { Prisma } from '@prisma/client';
 import { searchWebJobs, webUrl } from './gemini.js';
 import { classifyJobRegion, isExplicitForeignLocationQuery, selectIndiaPreferredMix } from './indiaPreference.js';
 import { jobDetails } from './jobDetails.js';
 import { leadKey } from './leadKey.js';
+import { excludedFromDiscovery } from './cataloguePolicy.js';
 import { prisma } from './prisma.js';
 import {
   fetchIndeedIndiaJobs,
@@ -660,45 +662,28 @@ export type SearchDependencies = {
   crawlWeb?: (intent: SearchIntent, geminiKey: string) => Promise<{ candidates: SearchCandidate[]; crawledSources: string[] }>;
 };
 
-async function defaultLoadOpenJobs(): Promise<SearchCandidate[]> {
-  return prisma.jobLead.findMany({
-    where: {
-      ownerId: null,
-      linkStatus: 'OPEN',
-      OR: [{ deadline: null }, { deadline: { gt: new Date() } }],
-    },
-    select: {
-      id: true,
-      role: true,
-      company: true,
-      location: true,
-      sourceType: true,
-      sourceUrl: true,
-      applyUrl: true,
-      attribution: true,
-      workMode: true,
-      experienceLevel: true,
-      experienceText: true,
-      compensation: true,
-      normalizedRole: true,
-      minYearsExp: true,
-      maxYearsExp: true,
-      salaryMinLpa: true,
-      salaryMaxLpa: true,
-      summary: true,
-      rawSourceText: true,
-      eligibility: true,
-      skills: true,
-    },
-    orderBy: { scrapedAt: 'desc' },
-    take: 500,
-  });
+async function defaultLoadOpenJobs(intent: SearchIntent, after?: { scrapedAt: Date; id: string }) {
+  const terms = intent.skills.length
+    ? [...intent.skills, ...Object.keys(skillAliases).filter(alias => intent.skills.includes(skillAliases[alias]))]
+    : intent.keywords;
+  const matches = terms.map(term => Prisma.sql`discovery_text(role, company, location, eligibility,
+    summary, "rawSourceText", "experienceText", compensation, skills)
+    LIKE ${'%' + term.replace(/[!%_]/g, '!$&') + '%'} ESCAPE '!'`);
+  return prisma.$queryRaw<Array<SearchCandidate & { scrapedAt: Date }>>`
+    SELECT id, "scrapedAt", role, company, location, "sourceType", "sourceUrl", "applyUrl", attribution,
+      "workMode", "experienceLevel", "experienceText", compensation, "normalizedRole",
+      "minYearsExp", "maxYearsExp", "salaryMinLpa", "salaryMaxLpa", summary, "rawSourceText", eligibility, skills
+    FROM "JobLead"
+    WHERE "ownerId" IS NULL AND NOT "discoveryExcluded" AND "linkStatus" = 'OPEN' AND (deadline IS NULL OR deadline > NOW())
+      ${matches.length ? Prisma.sql`AND (${Prisma.join(matches, ' OR ')})` : Prisma.empty}
+      ${after ? Prisma.sql`AND ("scrapedAt", id) < (${after.scrapedAt}, ${after.id})` : Prisma.empty}
+    ORDER BY "scrapedAt" DESC, id DESC LIMIT 500`;
 }
 
-function rankCandidates(candidates: SearchCandidate[], intent: SearchIntent, origin: 'open_jobs' | 'web_crawl'): SearchResult[] {
-  const seen = new Set<string>();
-  const ranked: SearchResult[] = [];
+function collectMatches(candidates: SearchCandidate[], intent: SearchIntent, origin: 'open_jobs' | 'web_crawl',
+  seen: Set<string>, groups: Map<string, SearchResult[]>) {
   for (const job of candidates) {
+    if (excludedFromDiscovery(job.role)) continue;
     let key: string;
     try {
       key = leadKey(job.company, job.role, job.applyUrl || job.sourceUrl || job.id);
@@ -709,9 +694,20 @@ function rankCandidates(candidates: SearchCandidate[], intent: SearchIntent, ori
     const { score, highlights } = scoreSearchMatch(job, intent);
     if (score <= 0) continue;
     seen.add(key);
-    ranked.push(toResult(job, score, highlights, origin));
+    const result = toResult(job, score, highlights, origin);
+    const region = classifyJobRegion(result);
+    const group = groups.get(region) ?? [];
+    group.push(result);
+    groups.set(region, group);
   }
-  const sorted = ranked.sort((a, b) => b.relevanceScore - a.relevanceScore);
+  for (const group of groups.values()) {
+    group.sort((a, b) => b.relevanceScore - a.relevanceScore);
+    group.splice(30);
+  }
+}
+
+function selectMatches(groups: Map<string, SearchResult[]>, intent: SearchIntent) {
+  const sorted = [...groups.values()].flat().sort((a, b) => b.relevanceScore - a.relevanceScore);
   if (isExplicitForeignLocationQuery(intent.locations)) {
     return sorted.slice(0, 30);
   }
@@ -728,23 +724,38 @@ export async function naturalLanguageJobSearch(
 ): Promise<NaturalSearchResponse> {
   const intent = parseNaturalQuery(options.query);
   const { rawQuery: _raw, ...publicIntent } = intent;
-  const loadOpen = deps.loadOpenJobs ?? defaultLoadOpenJobs;
   const crawl = deps.crawlWeb ?? crawlWebJobs;
 
-  let openJobs: SearchCandidate[] = [];
+  const local = new Map<string, SearchResult[]>();
+  let openCheckedCount = 0;
   try {
-    openJobs = await loadOpen();
+    if (!options.forceWeb) {
+      const seen = new Set<string>();
+      if (deps.loadOpenJobs) {
+        const batch = await deps.loadOpenJobs();
+        openCheckedCount = batch.length;
+        collectMatches(batch, intent, 'open_jobs', seen, local);
+      } else {
+        let cursor: { scrapedAt: Date; id: string } | undefined;
+        do {
+          const batch = await defaultLoadOpenJobs(intent, cursor);
+          collectMatches(batch, intent, 'open_jobs', seen, local);
+          openCheckedCount += batch.length;
+          cursor = batch.length === 500 ? batch[batch.length - 1] : undefined;
+        } while (cursor);
+      }
+    }
   } catch (err) {
     console.warn('[nlSearch:openJobs]', err instanceof Error ? err.message : 'Unable to query open jobs');
   }
-  if (!options.forceWeb && openJobs.length > 0) {
-    const openMatches = rankCandidates(openJobs, intent, 'open_jobs');
+  if (!options.forceWeb && openCheckedCount > 0) {
+    const openMatches = selectMatches(local, intent);
     if (openMatches.length > 0) {
       return {
         query: options.query.trim(),
         intent: publicIntent,
         source: 'open_jobs',
-        openCheckedCount: openJobs.length,
+        openCheckedCount,
         crawledSources: [],
         results: openMatches,
       };
@@ -752,12 +763,14 @@ export async function naturalLanguageJobSearch(
   }
 
   const { candidates, crawledSources } = await crawl(intent, options.geminiKey || '');
-  const webMatches = rankCandidates(candidates, intent, 'web_crawl');
+  const web = new Map<string, SearchResult[]>();
+  collectMatches(candidates, intent, 'web_crawl', new Set(), web);
+  const webMatches = selectMatches(web, intent);
   return {
     query: options.query.trim(),
     intent: publicIntent,
     source: webMatches.length > 0 ? 'web_crawl' : 'none',
-    openCheckedCount: openJobs.length,
+    openCheckedCount,
     crawledSources,
     results: webMatches,
   };

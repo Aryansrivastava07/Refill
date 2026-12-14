@@ -69,12 +69,8 @@ def parse_unstop_payload(payload: dict[str, Any], opp_type: str = "jobs") -> lis
         max_exp = jd.get("max_experience")
         exp_level = None
         if opp_type == "internships" or re.search(r"\bintern(?:ship)?\b", title, re.I):
-            min_exp = 0.0
-            max_exp = max_exp if max_exp is not None else 0.0
             exp_level = "INTERN"
         elif re.search(r"\b202[4-7]\s*batch\b|\bfresher\b|\bgraduate\b", f"{title} {elig} {desc}", re.I):
-            min_exp = 0.0
-            max_exp = 1.0
             exp_level = "FRESHER"
 
         posted_at = _parse_iso_dt(item.get("start_date") or item.get("created_at"))

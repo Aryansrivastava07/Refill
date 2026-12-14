@@ -23,21 +23,17 @@ test('skills (50), role (30) and experience (20) enforce role relevance and avoi
   assert.match(match.matchReason, /Skills 17\/50.*React\.js/);
   assert.match(match.matchReason, /Missing: JavaScript, Python/);
   assert.equal(rank({ ...job, ownerId: 'user', workMode: 'REMOTE', sourceType: 'MANUAL' }, profile).matchScore, 67);
-  // Slightly below range (1 yr vs 3-5 yrs -> 0 exp): 17 + 30 + 0 = 47 (<50)
-  assert.equal(rank(job, { ...profile, yearsOfExperience: 1 }).matchScore, 47);
+  assert.equal(rank(job, { ...profile, yearsOfExperience: 1 }).matchScore, 0);
   // Unrelated role (Sales Engineer vs Frontend Developer) cannot score >= 50 even if years match!
   assert.ok(rank(job, { ...profile, targetRoles: ['Sales Engineer'] }).matchScore <= 42);
-  // Generic tools overlap on an unrelated role (e.g. Git + AWS on DevOps Manager for a Frontend Engineer) is capped <= 42%
   const devopsJob = { role: 'DevOps Manager', skills: ['Git', 'AWS', 'Terraform'], experienceText: '3–5 years', experienceLevel: 'MID' };
   const frontendProfile = { skills: ['React', 'TypeScript', 'Git', 'AWS'], targetRoles: ['Frontend Engineer'], yearsOfExperience: 3, experienceLevel: 'MID' };
   assert.ok(rank(devopsJob, frontendProfile).matchScore <= 42);
-  assert.match(rank(devopsJob, frontendProfile).matchReason, /Relevance cap/);
-  // Partial skill overlap (6/9) on an unrelated role (Role 0/30) is also capped <= 42%
+  assert.match(rank(devopsJob, frontendProfile).matchReason, /Outside target roles/);
   const mtsJob = { role: 'Member of Technical Staff, AI Products', skills: ['Python', 'React', 'TypeScript', 'PostgreSQL', 'Redis', 'Docker', 'Go', 'Next.js', 'AWS'], experienceText: '1+ years', experienceLevel: 'JUNIOR' };
   const mtsCand = { skills: ['Python', 'React', 'TypeScript', 'PostgreSQL', 'Redis', 'Docker'], targetRoles: ['Data Analyst'], yearsOfExperience: 1, experienceLevel: 'JUNIOR' };
   assert.ok(rank(mtsJob, mtsCand).matchScore <= 42);
-  // Work mode mismatch applies -15 penalty
-  assert.equal(rank({ ...job, workMode: 'ONSITE' }, { ...profile, workModes: ['REMOTE'] }).matchScore, 52);
+  assert.equal(rank({ ...job, workMode: 'ONSITE' }, { ...profile, workModes: ['REMOTE'] }).matchScore, 0);
   assert.equal(rank(job, null).matchScore, 0);
   assert.equal(rank(job, { ...profile, skills: job.skills }).matchScore, 100);
 });
@@ -64,8 +60,8 @@ test('matching decodes HTML-encoded descriptions, uses resume evidence, and hand
   assert.match(match.matchReason, /Experience 20\/20/);
 });
 
-test('aiRankJobs scores batched jobs via Gemini and falls back cleanly on error', async t => {
-  const { aiRankJobs } = await import('../dist/lib/aiMatching.js');
+test('jobMatchEvidence describes batched jobs via Gemini and falls back cleanly on error', async t => {
+  const { jobMatchEvidence } = await import('../dist/lib/aiMatching.js');
   const profile = {
     fullName: 'Anika',
     targetRoles: ['Frontend Engineer'],
@@ -98,13 +94,11 @@ test('aiRankJobs scores batched jobs via Gemini and falls back cleanly on error'
     }],
   }));
 
-  const map = await aiRankJobs('dummy-key', profile, jobs);
-  assert.equal(map.get('j1')?.matchScore, 88);
-  assert.match(map.get('j1')?.matchReason || '', /AI Fit: Strong fit \(88%\)/);
-  assert.equal(map.get('j2')?.matchScore, 12);
-  assert.match(map.get('j2')?.matchReason || '', /Gaps: No B2B sales experience/);
+  const map = await jobMatchEvidence('dummy-key', profile, jobs);
+  assert.equal(map.get('j1'), 'Evidence: Built React component library');
+  assert.equal(map.get('j2'), 'Gaps: No B2B sales experience');
 
   t.mock.method(globalThis, 'fetch', async () => new Response('error', { status: 500 }));
-  const empty = await aiRankJobs('dummy-key', profile, jobs);
+  const empty = await jobMatchEvidence('dummy-key', profile, jobs);
   assert.equal(empty.size, 0);
 });

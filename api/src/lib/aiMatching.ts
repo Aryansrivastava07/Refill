@@ -4,8 +4,6 @@ import { extract } from './gemini.js';
 
 const aiMatchItemSchema = z.object({
   jobId: z.string().min(1),
-  matchScore: z.number().int().min(0).max(100),
-  verdict: z.enum(['STRONG_FIT', 'GOOD_FIT', 'PARTIAL_FIT', 'WEAK_FIT']),
   evidence: z.array(z.string().trim().min(1).max(240)).max(3),
   gaps: z.array(z.string().trim().min(1).max(240)).max(3),
 });
@@ -24,13 +22,6 @@ export type AiJob = Pick<
   'id' | 'role' | 'company' | 'location' | 'workMode' | 'experienceLevel' | 'experienceText' | 'skills' | 'summary' | 'rawSourceText' | 'eligibility'
 >;
 
-const verdictLabel: Record<z.infer<typeof aiMatchItemSchema>['verdict'], string> = {
-  STRONG_FIT: 'Strong fit',
-  GOOD_FIT: 'Good fit',
-  PARTIAL_FIT: 'Partial fit',
-  WEAK_FIT: 'Weak fit',
-};
-
 function candidateContext(profile: AiProfile) {
   const parsed = profile.parsedJson as { projects?: string[] } | null;
   return {
@@ -45,12 +36,12 @@ function candidateContext(profile: AiProfile) {
   };
 }
 
-export async function aiRankJobs(
+export async function jobMatchEvidence(
   key: string,
   profile: AiProfile | null,
   jobs: AiJob[],
-): Promise<Map<string, { matchScore: number; matchReason: string }>> {
-  const results = new Map<string, { matchScore: number; matchReason: string }>();
+): Promise<Map<string, string>> {
+  const results = new Map<string, string>();
   if (!key.trim() || !profile || !jobs.length) return results;
 
   const batch = jobs.slice(0, 12).map(job => ({
@@ -69,7 +60,7 @@ export async function aiRankJobs(
   try {
     const parsed = await extract(
       key.trim(),
-      'Evaluate how well this candidate fits each job posting using ONLY stated facts. Score each job 0-100 using: 45% required technical stack & resume/project evidence, 30% role & domain alignment (unrelated specialties like sales, support, HR, finance, or mismatched engineering disciplines must score below 40 even if generic tools overlap), 15% experience & seniority fit, 10% work mode & location fit. Return each jobId with its matchScore, verdict, concise evidence items from the resume/projects, and honest gaps.',
+      'For each jobId identify specific skills evidenced by the resume or projects and any missing qualifications. Use only stated facts. Return evidence and gaps. The application computes eligibility and score separately.',
       [{ text: JSON.stringify({ candidate: candidateContext(profile), jobs: batch }) }],
       aiMatchResponseSchema,
     );
@@ -77,13 +68,10 @@ export async function aiRankJobs(
     const validIds = new Set(batch.map(j => j.jobId));
     for (const item of parsed.matches) {
       if (!validIds.has(item.jobId)) continue;
-      const lines = [`AI Fit: ${verdictLabel[item.verdict]} (${item.matchScore}%)`];
+      const lines: string[] = [];
       if (item.evidence.length) lines.push('Evidence: ' + item.evidence.join('; '));
       if (item.gaps.length) lines.push('Gaps: ' + item.gaps.join('; '));
-      results.set(item.jobId, {
-        matchScore: item.matchScore,
-        matchReason: lines.join('\n'),
-      });
+      if (lines.length) results.set(item.jobId, lines.join('\n'));
     }
   } catch {
     // Fall back silently to deterministic rank() when Gemini is unavailable or rate-limited.

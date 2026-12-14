@@ -14,8 +14,9 @@ import { workspace } from './routes/workspace.js';
 import { handleTelegramUpdate, telegram } from './routes/telegram.js';
 import { extensionAiLimit, extensionAnswerQuestion, extensionProfile } from './routes/integrations.js';
 import { prisma } from './lib/prisma.js';
-import { classifyJobRegion, selectIndiaPreferredMix } from './lib/indiaPreference.js';
+import { classifyJobRegion } from './lib/indiaPreference.js';
 import { jobDetails } from './lib/jobDetails.js';
+import { excludedFromDiscovery } from './lib/cataloguePolicy.js';
 import { naturalLanguageJobSearch } from './lib/nlSearch.js';
 import { findReferralContacts } from './lib/referralFinder.js';
 import { claimTelegramTransport, effectiveWebhookOrigin } from './lib/telegram.js';
@@ -91,9 +92,10 @@ export function createApp() {
       });
     }
 
-    const jobs = await prisma.jobLead.findMany({
+    const loadBatch = (after?: string) => prisma.jobLead.findMany({
       where: {
         ownerId: null,
+        discoveryExcluded: false,
         linkStatus: 'OPEN',
         AND: andClauses,
         ...(indiaOnly ? { isIndiaEligible: true } : {}),
@@ -106,21 +108,21 @@ export function createApp() {
         id: true, role: true, company: true, location: true, attribution: true, boardKey: true, sourceType: true, sourceUrl: true, applyUrl: true, eligibility: true,
       },
       orderBy: [{ postedAt: 'desc' }, { scrapedAt: 'desc' }, { id: 'asc' }],
-      take: 600,
+      take: 100,
+      ...(after ? { cursor: { id: after }, skip: 1 } : {}),
     });
-    const prioritized = indiaOnly
-      ? selectIndiaPreferredMix(
-          jobs,
-          j => classifyJobRegion(j),
-          { limit: 600, targetIndiaRatio: env.INDIA_PREFERENCE_RATIO, allowGlobalFallbackWhenEmpty: true },
-        )
-      : jobs;
-    const afterIndex = q.after ? prioritized.findIndex(j => j.id === q.after) : -1;
-    const page = afterIndex >= 0
-      ? prioritized.slice(afterIndex + 1, afterIndex + 101)
-      : q.after
-        ? []
-        : prioritized.slice(0, 100);
+    const page: Awaited<ReturnType<typeof loadBatch>> = [];
+    let cursor = q.after;
+    while (page.length < 100) {
+      const batch = await loadBatch(cursor);
+      for (const job of batch) {
+        if (excludedFromDiscovery(job.role) || (indiaOnly && classifyJobRegion(job) === 'FOREIGN')) continue;
+        page.push(job);
+        if (page.length === 100) break;
+      }
+      if (batch.length < 100) break;
+      cursor = batch[batch.length - 1].id;
+    }
     res.json(page.map(jobDetails));
   }));
   app.post('/api/discovery/search', searchLimit, handle(async (req, res) => {
@@ -128,7 +130,7 @@ export function createApp() {
       query: z.string().trim().min(2).max(300),
       forceWeb: z.boolean().optional(),
     }).strict().parse(req.body);
-    const geminiKey = await optionalGeminiKey(req);
+    const geminiKey = env.ENABLE_DISCOVERY_LLM && forceWeb ? await optionalGeminiKey(req) : '';
     res.json(await naturalLanguageJobSearch({ query, forceWeb, geminiKey }));
   }));
   app.post('/api/discovery/referrals', searchLimit, handle(async (req, res) => {

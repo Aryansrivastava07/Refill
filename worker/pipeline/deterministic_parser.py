@@ -119,42 +119,24 @@ def parse_experience_bounds(text: str) -> tuple[float | None, float | None, Expe
     min_exp: float | None = None
     max_exp: float | None = None
 
-    m_range = EXP_RANGE_RE.search(clean)
-    if m_range:
-        min_exp = float(m_range.group(1))
-        max_exp = float(m_range.group(2))
-    else:
-        m_plus = EXP_PLUS_RE.search(clean)
-        if m_plus:
-            min_exp = float(m_plus.group(1))
-            max_exp = min_exp + 2.0 if min_exp < 10 else None
+    for clause in re.split(r"[\n;!?]|(?<!\d)\.\s+", re.sub(r"<[^>]+>", "\n", text)):
+        if re.search(r"\b(?:preferred|nice[- ]to[- ]have|bonus|ideally)\b", clause, re.I):
+            continue
+        clause = strip_html(clause)
+        upper = re.search(r"\b(?:up to|at most|maximum(?: of)?|no more than)\s+(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b", clause, re.I)
+        bounds = EXP_RANGE_RE.search(clause)
+        lower = EXP_PLUS_RE.search(clause) or EXP_SINGLE_RE.search(clause)
+        if upper:
+            max_exp = float(upper.group(1))
+        elif bounds:
+            min_exp, max_exp = map(float, bounds.groups())
+        elif lower:
+            min_exp = float(lower.group(1))
         else:
-            m_single = EXP_SINGLE_RE.search(clean)
-            if m_single:
-                val = float(m_single.group(1))
-                min_exp = val
-                max_exp = val
+            continue
+        break
 
     level = infer_experience_level(min_exp, max_exp, clean)
-    if level == "INTERN":
-        min_exp = 0.0
-        max_exp = 0.0 if max_exp is None else max_exp
-    elif level == "FRESHER" and min_exp is None:
-        min_exp = 0.0
-        max_exp = 1.0
-    elif level == "JUNIOR" and min_exp is None:
-        min_exp = 1.0
-        max_exp = 3.0
-    elif level == "MID" and min_exp is None:
-        min_exp = 3.0
-        max_exp = 6.0
-    elif level == "SENIOR" and min_exp is None:
-        min_exp = 6.0
-        max_exp = 10.0
-    elif level == "STAFF" and min_exp is None:
-        min_exp = 10.0
-        max_exp = None
-
     return min_exp, max_exp, level
 
 
@@ -247,7 +229,7 @@ def deterministic_parse(raw: RawJobPost) -> EnrichedJobMetadata:
     clean_desc = strip_html(raw.description)
     combined_title_desc = f"{raw.title} {clean_desc}"
 
-    min_exp, max_exp, level = parse_experience_bounds(f"{raw.title} {raw.eligibility or ''} {clean_desc[:4000]}")
+    min_exp, max_exp, level = parse_experience_bounds(f"{raw.title}\n{raw.eligibility or ''}\n{raw.description[:8000]}")
     if raw.min_years_exp is not None:
         min_exp = raw.min_years_exp
     if raw.max_years_exp is not None:

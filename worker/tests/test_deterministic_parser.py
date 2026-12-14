@@ -10,10 +10,13 @@ from worker.pipeline.deterministic_parser import (
 
 def test_experience_bounds_and_tiers():
     assert parse_experience_bounds("Software Engineer 0-2 years experience") == (0.0, 2.0, "JUNIOR")
-    assert parse_experience_bounds("Hiring 2026 batch graduates for SDE role") == (0.0, 1.0, "FRESHER")
-    assert parse_experience_bounds("Backend Engineering Internship") == (0.0, 0.0, "INTERN")
+    assert parse_experience_bounds("Hiring 2026 batch graduates for SDE role") == (None, None, "FRESHER")
+    assert parse_experience_bounds("Backend Engineering Internship") == (None, None, "INTERN")
     assert parse_experience_bounds("SDE-2 Backend Developer 3-5 yrs") == (3.0, 5.0, "MID")
-    assert parse_experience_bounds("SDE-3 / Senior Systems Engineer 6+ years") == (6.0, 8.0, "SENIOR")
+    assert parse_experience_bounds("SDE-3 / Senior Systems Engineer 6+ years") == (6.0, None, "SENIOR")
+    assert parse_experience_bounds("At least 3 years of experience")[:2] == (3, None)
+    assert parse_experience_bounds("Up to 3 years of experience")[:2] == (None, 3)
+    assert parse_experience_bounds("3 years of experience preferred")[:2] == (None, None)
     assert parse_experience_bounds("Staff Engineer 10+ yrs") == (10.0, None, "STAFF")
 
 

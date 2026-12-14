@@ -94,6 +94,57 @@ class WorkerDB:
                 )
             conn.commit()
 
+    def record_observations(self, observations, watermarks: dict[str, int]) -> None:
+        with self.connection() as conn, conn.cursor() as cur:
+            cur.executemany(
+                """INSERT INTO "DiscoveryObservation" (channel, url, "applyUrl", payload, decision)
+                   VALUES (%s, %s, %s, %s::jsonb, %s)
+                   ON CONFLICT (channel, url) DO UPDATE SET
+                     "lastSeenAt" = now(), payload = EXCLUDED.payload,
+                     "applyUrl" = EXCLUDED."applyUrl", decision = EXCLUDED.decision""",
+                observations,
+            )
+            for channel, cursor in watermarks.items():
+                cur.execute(
+                    """INSERT INTO "CrawlWatermark" (channel, "lastCursor", "updatedAt")
+                       VALUES (%s, %s, now()) ON CONFLICT (channel) DO UPDATE SET
+                       "lastCursor" = GREATEST("CrawlWatermark"."lastCursor", EXCLUDED."lastCursor"),
+                       "updatedAt" = now()""",
+                    (channel, cursor),
+                )
+
+    def reconcile_snapshots(self, snapshots: dict[str, list[str]]) -> None:
+        with self.connection() as conn, conn.cursor() as cur:
+            for channel, urls in snapshots.items():
+                cur.execute(
+                    """UPDATE "JobLead" SET "missingSince" = NULL
+                       WHERE "ownerId" IS NULL AND "sourceChannel" = %s AND "applyUrl" = ANY(%s)
+                         AND "missingSince" IS NOT NULL""", (channel, urls))
+                cur.execute(
+                    """UPDATE "JobLead" SET "missingSince" = COALESCE("missingSince", now()),
+                         "linkStatus" = CASE WHEN "missingSince" < now() - interval '6 hours'
+                            THEN 'EXPIRED'::"LinkStatus" ELSE "linkStatus" END
+                       WHERE "ownerId" IS NULL AND "sourceChannel" = %s
+                         AND "linkStatus" = 'OPEN' AND NOT ("applyUrl" = ANY(%s))
+                         AND "lastSeenAt" < now() - interval '1 hour'""", (channel, urls))
+
+    def trace_url(self, url: str) -> dict:
+        with self.connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT channel, decision, "lastSeenAt" FROM "DiscoveryObservation"
+                   WHERE url = %s OR "applyUrl" = %s ORDER BY "lastSeenAt" DESC""",
+                (url, url),
+            )
+            observations = [dict(zip(("source", "decision", "last_seen"), row)) for row in cur.fetchall()]
+            cur.execute(
+                """SELECT id, role, company, "linkStatus", "discoveryExcluded", deadline
+                   FROM "JobLead" WHERE "ownerId" IS NULL AND ("sourceUrl" = %s OR "applyUrl" = %s)""",
+                (url, url),
+            )
+            records = [dict(zip(("id", "role", "company", "status", "excluded", "deadline"), row))
+                       for row in cur.fetchall()]
+            return {"url": url, "observations": observations, "catalogue": records}
+
     def find_already_embedded(self, jobs: list[CanonicalJob]) -> tuple[set[str], set[str]]:
         hashes = list({j.dedup_hash for j in jobs if j.dedup_hash})
         urls = list({j.apply_url for j in jobs if j.apply_url})
@@ -294,7 +345,7 @@ class WorkerDB:
                     SET "linkStatus" = 'EXPIRED', "updatedAt" = NOW()
                     WHERE "ownerId" IS NULL
                       AND "linkStatus" = 'OPEN'
-                      AND COALESCE("postedAt", "scrapedAt") < NOW() - (%s || ' days')::INTERVAL
+                      AND COALESCE("lastSeenAt", "scrapedAt") < NOW() - (%s || ' days')::INTERVAL
                     """,
                     (str(max_age_days),),
                 )

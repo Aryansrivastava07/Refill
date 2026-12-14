@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from worker.models import RawJobPost
+from worker.crawlers.rotation import rotating_window
 
 logger = logging.getLogger(__name__)
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "queries_india.json"
@@ -47,7 +48,7 @@ def crawl_jobspy(
     mid_queries = cfg.get("mid_level_queries", [])
     hubs = locations_override or cfg.get("india_hubs", ["Bengaluru", "Remote"])
     queries = queries_override or (
-        fresher_queries[:4] if profile == "fresh-india" else fresher_queries + mid_queries
+        rotating_window(fresher_queries + mid_queries, 4) if profile == "fresh-india" else fresher_queries + mid_queries
     )
 
     proxies = _proxy_pool()
@@ -59,8 +60,12 @@ def crawl_jobspy(
     results: list[RawJobPost] = []
     proxy_idx = 0
 
-    for query in queries:
-        target_hubs = hubs[:4] if profile == "fresh-india" else hubs
+    shard_count = max(1, int(os.getenv("JOBSPY_SHARD_COUNT", "1")))
+    shard_index = int(os.getenv("JOBSPY_SHARD_INDEX", "0"))
+    if not 0 <= shard_index < shard_count:
+        raise ValueError("Invalid JobSpy shard index")
+    for query in queries[shard_index::shard_count]:
+        target_hubs = rotating_window(hubs, 4) if profile == "fresh-india" else hubs
         for hub in target_hubs:
             for site in sites:
                 kwargs: dict[str, Any] = {

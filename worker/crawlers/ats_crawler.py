@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from worker.models import RawJobPost
+from worker.crawlers.rotation import rotating_window
 
 logger = logging.getLogger(__name__)
 COMPANIES_PATH = Path(__file__).resolve().parent.parent / "config" / "indian_ats_companies.json"
@@ -153,14 +154,13 @@ def parse_ashby_jobs(slug: str, payload: dict[str, Any], keywords: list[str] | N
     return out
 
 
-def crawl_ats_companies(profile: str = "full") -> list[RawJobPost]:
+def crawl_ats_companies(profile: str = "full", discovered=(), snapshots=None) -> list[RawJobPost]:
     companies = _load_companies()
     keywords = _load_india_keywords()
     if profile == "fresh-india":
         companies = {
-            "greenhouse": companies.get("greenhouse", [])[:15],
-            "lever": companies.get("lever", [])[:10],
-            "ashby": companies.get("ashby", [])[:8],
+            platform: rotating_window(companies.get(platform, []), size)
+            for platform, size in (("greenhouse", 15), ("lever", 10), ("ashby", 8))
         }
 
     out: list[RawJobPost] = []
@@ -177,9 +177,22 @@ def crawl_ats_companies(profile: str = "full") -> list[RawJobPost]:
                     if res.status_code == 200:
                         return parse_greenhouse_jobs(slug, res.json(), keywords)
                 elif kind == "lever":
-                    res = client.get(f"https://api.lever.co/v0/postings/{slug}?mode=json")
-                    if res.status_code == 200 and isinstance(res.json(), list):
-                        return parse_lever_jobs(slug, res.json(), keywords)
+                    batch = []
+                    seen_ids = set()
+                    while True:
+                        res = client.get(f"https://api.lever.co/v0/postings/{slug}",
+                                         params={"mode": "json", "limit": 100, "skip": len(seen_ids)})
+                        res.raise_for_status()
+                        rows = res.json()
+                        if not isinstance(rows, list):
+                            raise ValueError("Unexpected postings response")
+                        ids = {row.get("id") for row in rows}
+                        if None in ids or ids & seen_ids or len(ids) != len(rows):
+                            raise ValueError("Incomplete postings page")
+                        seen_ids.update(ids)
+                        batch.extend(parse_lever_jobs(slug, rows, keywords))
+                        if len(rows) < 100:
+                            return batch
                 else:
                     res = client.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=true")
                     if res.status_code == 200:
@@ -194,8 +207,13 @@ def crawl_ats_companies(profile: str = "full") -> list[RawJobPost]:
             + [("ashby", s) for s in companies.get("ashby", [])]
         )
         with ThreadPoolExecutor(max_workers=8) as pool:
-            futures = [pool.submit(_fetch_one, kind, slug) for kind, slug in tasks]
+            futures = {pool.submit(_fetch_one, kind, slug): (kind, slug)
+                       for kind, slug in dict.fromkeys([*tasks, *discovered])}
             for fut in as_completed(futures):
-                out.extend(fut.result())
+                batch = fut.result()
+                out.extend(batch)
+                if snapshots is not None and batch:
+                    kind, slug = futures[fut]
+                    snapshots[f"{kind}:{slug}"] = [post.apply_url for post in batch]
 
     return out

@@ -122,6 +122,9 @@ model CandidateProfile {
   targetRoles       String[]        @default([])
   skills            String[]        @default([])
   workModes         WorkMode[]      @default([])
+  allowStretch      Boolean         @default(true)
+  allowAdjacentRoles Boolean        @default(false)
+  onsiteCities      String[]        @default([])
   rawResumeText     String          @default("")
   resumeFileName    String?
   parsedJson        Json?
@@ -131,6 +134,8 @@ model CandidateProfile {
 }
 
 model JobLead {
+  discoveryExcluded Boolean @default(false)
+  missingSince DateTime? @db.Timestamptz(6)
   id              String          @id @default(cuid())
   // Null ownerId = shared curated ATS/API job; non-null = user-captured social lead
   ownerId         String?
@@ -230,6 +235,20 @@ model CrawlWatermark {
   channel    String   @id
   lastCursor Int      @default(0)
   updatedAt  DateTime @updatedAt
+}
+
+model DiscoveryObservation {
+  channel     String
+  url         String
+  applyUrl    String?
+  firstSeenAt DateTime @default(now()) @db.Timestamptz(6)
+  lastSeenAt  DateTime @default(now()) @db.Timestamptz(6)
+  payload     Json
+  decision    String
+
+  @@id([channel, url])
+  @@index([url], map: "DiscoveryObservation_url")
+  @@index([applyUrl], map: "DiscoveryObservation_applyUrl")
 }
 
 model IngestionTask {

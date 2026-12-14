@@ -12,7 +12,7 @@ import { showToast } from './Toast'
 import './profile.css'
 
 type Account = { serverAi?: boolean, id: string, name: string, email: string, geminiKeyLast4: string | null }
-type Profile = { resumeFileName: string | null, updatedAt: string, parsedJson: {
+type Profile = { allowStretch?: boolean, allowAdjacentRoles?: boolean, onsiteCities?: string[], resumeFileName: string | null, updatedAt: string, parsedJson: {
   fullName: string, skills: string[], projects: string[], targetRoles: string[], email: string, phone: string, location: string,
   experienceLevel: string, yearsOfExperience: number | null, workModes: string[], linkedinUrl: string, githubUrl: string, portfolioUrl: string, rawResumeText: string,
 } }
@@ -84,7 +84,9 @@ function ProfileEditor({ profile, saved, close }: { profile: Profile, saved: (va
     setBusy(true)
     setError('')
     try {
-      saved(await request<Profile>('workspace/profile', 'PUT', { parsed, updatedAt: profile.updatedAt }))
+      saved(await request<Profile>('workspace/profile', 'PUT', { parsed, updatedAt: profile.updatedAt,
+        allowStretch: form.has('allowStretch'), allowAdjacentRoles: form.has('allowAdjacentRoles'),
+        onsiteCities: value('onsiteCities').split(',').map(city => city.trim()).filter(Boolean) }))
       close()
     } catch (err) {
       setError(message(err))
@@ -105,9 +107,14 @@ function ProfileEditor({ profile, saved, close }: { profile: Profile, saved: (va
                 <option key={level} value={level}>{level === 'UNKNOWN' ? 'Unspecified' : level[0] + level.slice(1).toLowerCase()}</option>)}</select></label>
               <label>Years of experience<input type="number" name="yearsOfExperience" min={0} max={100} step={1} defaultValue={p.yearsOfExperience ?? ''}/></label>
               <label>Target roles (one per line)<textarea name="targetRoles" rows={3} defaultValue={p.targetRoles.join('\n')}/></label>
-              <fieldset className="edit-modes"><legend>Preferred work modes</legend>
+              <fieldset className="edit-modes"><legend>Accepted work modes</legend>
                 {['REMOTE', 'HYBRID', 'ONSITE', 'UNKNOWN'].map(mode =>
                   <label key={mode}><input type="checkbox" name="workModes" value={mode} defaultChecked={p.workModes.includes(mode)}/>{mode === 'UNKNOWN' ? 'Unspecified' : mode[0] + mode.slice(1).toLowerCase()}</label>)}
+              </fieldset>
+              <label>Onsite or hybrid cities (comma-separated, blank for any)<input name="onsiteCities" defaultValue={profile.onsiteCities?.join(', ')}/></label>
+              <fieldset className="edit-modes"><legend>Include in recommendations</legend>
+                <label><input type="checkbox" name="allowStretch" defaultChecked={profile.allowStretch ?? true}/>Roles requiring up to one more year</label>
+                <label><input type="checkbox" name="allowAdjacentRoles" defaultChecked={profile.allowAdjacentRoles}/>Adjacent frontend, backend or full stack roles</label>
               </fieldset>
             </div>
           </section>

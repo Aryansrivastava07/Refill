@@ -7,12 +7,11 @@ import { verifyTailoredCv } from '../lib/cvVerifier.js';
 import { buildCanonicalLatexPreview, checkAtsParseability } from '../lib/atsChecker.js';
 import { classifyJobRegion, isExplicitForeignLocationQuery, selectIndiaPreferredMix } from '../lib/indiaPreference.js';
 import { isSharedPostUrl } from '../lib/publicPost.js';
-import { aiRankJobs } from '../lib/aiMatching.js';
 import { jobDetails } from '../lib/jobDetails.js';
 import { leadKey } from '../lib/leadKey.js';
 import { mergeCandidateSkill, rank } from '../lib/matching.js';
 import { basicDraft, candidateForRank, resolveKey, syncUserQueue, wakeSnoozed } from '../lib/queue.js';
-import { eligibleQueueItems, minimumMatch, morningSelection, queueOrder } from '../lib/morningQueue.js';
+import { currentRecommendations, eligibleQueueItems, morningSelection, queueOrder } from '../lib/morningQueue.js';
 import { findReferralContacts } from '../lib/referralFinder.js';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -38,7 +37,7 @@ workspace.put('/key', express.json({ limit: '2kb' }), handle(async (req, res) =>
 workspace.delete('/key', handle(async (_req, res) => {
   res.json(await prisma.user.update({ where: { id: res.locals.user.id }, data: { geminiApiKeyEnc: null, geminiKeyLast4: null }, select: keyResponse }));
 }));
-const profileView = { parsedJson: true, resumeFileName: true, updatedAt: true } as const;
+const profileView = { allowStretch: true, allowAdjacentRoles: true, onsiteCities: true, parsedJson: true, resumeFileName: true, updatedAt: true } as const;
 function profileData(parsed: z.infer<typeof candidateSchema>) {
   const { projects: _, rawResumeText: _transcript, ...fields } = parsed;
   return { ...fields, parsedJson: parsed };
@@ -75,10 +74,12 @@ workspace.get('/profile', handle(async (_req, res) => {
   res.json(await prisma.candidateProfile.findUnique({ where: { userId: res.locals.user.id }, select: profileView }));
 }));
 workspace.put('/profile', body, handle(async (req, res) => {
-  const { parsed, updatedAt } = z.object({ parsed: candidateSchema, updatedAt: z.string().datetime() }).strict().parse(req.body);
+  const { parsed, updatedAt, ...preferences } = z.object({
+    allowStretch: z.boolean().optional(), allowAdjacentRoles: z.boolean().optional(),
+    onsiteCities: z.array(z.string().trim().min(1).max(100)).max(50).optional(), parsed: candidateSchema, updatedAt: z.string().datetime() }).strict().parse(req.body);
   const userId = res.locals.user.id;
   const saved = await prisma.candidateProfile.updateManyAndReturn({
-    where: { userId, updatedAt: new Date(updatedAt) }, data: profileData(parsed), select: profileView,
+    where: { userId, updatedAt: new Date(updatedAt) }, data: { ...profileData(parsed), ...preferences, rawResumeText: parsed.rawResumeText }, select: profileView,
   });
   if (!saved.length) throw new HttpError(409, 'Your profile changed since you opened it. Reload the page to edit the latest version.');
   await persistCandidateEmbedding(userId, await userKey(userId).catch(() => undefined));
@@ -310,7 +311,7 @@ const leadSelect = {
   status: true, appliedAt: true, matchScore: true, matchReason: true, coldEmailSubject: true, coldEmailBody: true, referralDmBody: true,
   jobLead: { select: {
     ownerId: true, rawSourceText: true, summary: true, experienceText: true, compensation: true,
-    normalizedRole: true, minYearsExp: true, maxYearsExp: true, salaryMinLpa: true, salaryMaxLpa: true,
+    isIndiaEligible: true, normalizedRole: true, minYearsExp: true, maxYearsExp: true, salaryMinLpa: true, salaryMaxLpa: true,
     id: true, company: true, role: true, location: true, sourceType: true, sourceUrl: true, applyUrl: true, skills: true,
     linkStatus: true, attribution: true, eligibility: true, deadline: true, recruiterEmail: true, workMode: true, experienceLevel: true,
   } },
@@ -336,19 +337,13 @@ workspace.get('/leads', handle(async (req, res) => {
         }
       : applied
         ? { userId, status: 'APPLIED' as const }
-        : {
-            userId,
-            OR: [
-              { matchScore: { gte: minimumMatch } },
-              { jobLead: { ownerId: userId } },
-            ],
-          };
+        : { userId };
   let rows = await prisma.queueItem.findMany({
     where,
     select: leadSelect,
     orderBy: applied ? [{ appliedAt: 'desc' }, { updatedAt: 'desc' }] : queueOrder,
   });
-  const profile = await prisma.candidateProfile.findUnique({ where: { userId }, select: { id: true, location: true } });
+  const profile = await prisma.candidateProfile.findUnique({ where: { userId } });
   const hasLegacyScore = rows.some(item => /\bSkills \d+\/40\b/.test(item.matchReason || ''));
   if ((!rows.length && !social && !applied) || hasLegacyScore) {
     if (profile) {
@@ -361,6 +356,7 @@ workspace.get('/leads', handle(async (req, res) => {
     }
   }
 
+  if (!social && !applied) rows = currentRecommendations(rows, candidateForRank(profile));
   let curatedFiltered = rows;
   if (!social && !applied) {
     const foreignRequested = profile?.location ? isExplicitForeignLocationQuery([profile.location.toLowerCase()]) : false;
@@ -482,12 +478,7 @@ workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req
     },
   });
 
-  let match = rank(savedLead, candidateForRank(user.profile));
-  const key = resolveKey(user.geminiApiKeyEnc);
-  if (key && user.profile) {
-    const aiMap = await aiRankJobs(key, user.profile, [savedLead]);
-    match = aiMap.get(savedLead.id) ?? match;
-  }
+  const match = rank(savedLead, candidateForRank(user.profile));
   const fallback = basicDraft(savedLead, user.profile?.fullName || user.name);
   await prisma.queueItem.upsert({
     where: { userId_jobLeadId: { userId, jobLeadId: savedLead.id } },

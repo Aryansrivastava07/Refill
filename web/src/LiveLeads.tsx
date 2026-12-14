@@ -652,6 +652,7 @@ export function LiveLeads({
             </div>
             <div className="lead-card-score">
               <span className="badge badge-score">{l.matchScore}%</span>
+              {l.matchReason?.includes('Stretch role:') && <span className="badge badge-warn">{l.matchReason.slice(l.matchReason.indexOf('Stretch role:')).split('\n')[0]}</span>}
               <span className={'lead-state' + (isExpired || unindexed ? ' warn' : '')}>
                 {l.status === 'APPLIED' && l.appliedAt
                   ? `Applied · ${l.appliedAt.slice(0, 10)}`
