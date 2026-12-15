@@ -22,6 +22,8 @@ import { claimTelegramTransport, effectiveWebhookOrigin } from './lib/telegram.j
 import { handle } from './middleware/errorHandler.js';
 export function createApp() {
     const app = express();
+    if (process.env.RENDER === 'true')
+        app.set('trust proxy', 1);
     const allowedOrigins = env.CORS_ORIGIN.split(',').map(origin => origin.trim().replace(/\/$/, ''));
     app.use(helmet());
     app.use('/api', (_req, res, next) => {
