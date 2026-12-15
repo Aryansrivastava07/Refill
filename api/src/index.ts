@@ -10,9 +10,9 @@ import { cronRouter } from './routes/cron.js';
 import { healthRouter } from './routes/health.js';
 
 import { auth, optionalGeminiKey } from './routes/auth.js';
+import { whatsapp } from './routes/chat.js';
 import { workspace } from './routes/workspace.js';
 import { handleTelegramUpdate, telegram } from './routes/telegram.js';
-import { extensionAiLimit, extensionAnswerQuestion, extensionProfile } from './routes/integrations.js';
 import { prisma } from './lib/prisma.js';
 import { classifyJobRegion } from './lib/indiaPreference.js';
 import { jobDetails } from './lib/jobDetails.js';
@@ -31,10 +31,8 @@ export function createApp() {
     res.set('X-Robots-Tag', 'noindex, nofollow');
     next();
   });
+  app.use('/api/whatsapp',whatsapp);
   app.use('/api/telegram', telegram);
-  app.use('/api/extension', cors({ origin: /^chrome-extension:\/\/[a-p]{32}$/, methods: ['GET', 'POST', 'OPTIONS'], allowedHeaders: ['Authorization', 'Content-Type'] }));
-  app.get('/api/extension/profile', extensionProfile);
-  app.post('/api/extension/answer-question', express.json({ limit: '24kb' }), extensionAiLimit, extensionAnswerQuestion);
   app.use(
     cors({
       origin: allowedOrigins,

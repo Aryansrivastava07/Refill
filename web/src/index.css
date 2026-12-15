@@ -344,3 +344,13 @@ dialog[open]:has(.cv-builder), dialog[open]:has(.lead-detail-modal) {
 }
 .referral-search-title { font-size: .8rem; font-weight: 600; color: var(--sub); }
 .referral-links-row { display: flex; flex-wrap: wrap; gap: .4rem; }
+
+.swipe-deck { width:min(100%, 620px); margin:2rem auto 3rem; }
+.swipe-deck .lead-card { touch-action:pan-y; border-radius:24px; padding:clamp(20px,5vw,38px); box-shadow:0 8px 0 -4px var(--surface,#e6ece5),0 18px 36px #112c1914; }
+.swipe-deck .lead-card-title h3 { font-size:clamp(1.5rem,4vw,2.3rem); line-height:1.12; }
+.deck-count { font-size:.8rem; font-weight:600; margin-bottom:1rem; }
+.swipe-actions { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:24px; }
+.swipe-actions button { min-height:48px; border-radius:24px; }
+
+.email-on-pick { display:flex; align-items:center; gap:.6rem; margin:.75rem 0; }
+.email-on-pick input { width:auto; }

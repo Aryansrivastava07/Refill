@@ -310,6 +310,19 @@
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id) return;
+    if (message.type === 'REFILL_SUBMIT' && message.profile) {
+      fillContactFields(message.profile);
+      const buttons = [...document.querySelectorAll('button, input[type="submit"]')].filter(button =>
+        button.form && !button.disabled && isVisibleElement(button) &&
+        /^(?:submit (?:my |your )?application|send application)$/i.test((button.innerText || button.value || '').trim()));
+      if (buttons.length !== 1 || !buttons[0].form.reportValidity()) {
+        sendResponse({ message: 'Review required fields and complete this application on the portal.' });
+        return;
+      }
+      buttons[0].click();
+      sendResponse({ message: 'Submit requested. Check the portal confirmation before marking the role applied.' });
+      return;
+    }
     if (message.type === 'REFILL_FILL' && message.profile) {
       sendResponse({ count: fillContactFields(message.profile) });
       return;

@@ -22,9 +22,13 @@ import { fileSchema, resumePart } from '../lib/uploads.js';
 import { handle, HttpError } from '../middleware/errorHandler.js';
 import { requireUser } from './auth.js';
 
+import { chat } from './chat.js';
+import { applications } from './applications.js';
 import { integrations } from './integrations.js';
 export const workspace = Router();
 workspace.use(requireUser);
+workspace.use('/chat',chat);
+workspace.use(applications);
 workspace.use('/integrations', integrations);
 const body = express.json({ limit: '6mb' });
 const aiLimit = rateLimit({ windowMs: 60000, limit: 10, keyGenerator: (_req, res) => res.locals.user.id, message: { error: 'Please wait a minute before parsing another item.' } });
@@ -95,6 +99,10 @@ workspace.post('/profile', aiLimit, body, handle(async (req, res) => {
   if (!(parsed.fullName || parsed.skills.length || parsed.projects.length || parsed.email)) throw new HttpError(422, 'No candidate details were found in this resume.');
   const data = { ...profileData(parsed), rawResumeText: 'text' in part ? part.text : parsed.rawResumeText, resumeFileName: 'file' in input ? input.file.name : null };
   const saved = await prisma.candidateProfile.upsert({ where: { userId }, create: { userId, ...data }, update: data, select: profileView });
+  if ('file' in input && /\.pdf$/i.test(input.file.name)) {
+    const resume={name:input.file.name,content:Buffer.from(input.file.base64,'base64')};
+    await prisma.applicationResume.upsert({where:{userId_slot:{userId,slot:1}},create:{userId,slot:1,...resume},update:resume});
+  }
   await persistCandidateEmbedding(userId, key);
   await syncUserQueue(userId);
   res.json(saved);
@@ -308,7 +316,7 @@ workspace.post('/cv', aiLimit, express.json({ limit: '2kb' }), handle(async (req
   res.json({ ...finalCv, verification, atsReport });
 }));
 const leadSelect = {
-  status: true, appliedAt: true, matchScore: true, matchReason: true, coldEmailSubject: true, coldEmailBody: true, referralDmBody: true,
+  receipt: true, outcome: true, emailDispatch: true, status: true, appliedAt: true, matchScore: true, matchReason: true, coldEmailSubject: true, coldEmailBody: true, referralDmBody: true,
   jobLead: { select: {
     ownerId: true, rawSourceText: true, summary: true, experienceText: true, compensation: true,
     isIndiaEligible: true, normalizedRole: true, minYearsExp: true, maxYearsExp: true, salaryMinLpa: true, salaryMaxLpa: true,
@@ -316,11 +324,20 @@ const leadSelect = {
     linkStatus: true, attribution: true, eligibility: true, deadline: true, recruiterEmail: true, workMode: true, experienceLevel: true,
   } },
 } as const;
+workspace.get('/leads/:id/source', handle(async (req, res) => {
+  const item = await prisma.queueItem.findUnique({
+    where: { userId_jobLeadId: { userId: res.locals.user.id, jobLeadId: String(req.params.id) } },
+    select: { jobLead: { select: { rawSourceText: true } } },
+  });
+  if (!item) throw new HttpError(404, 'Lead not found.');
+  res.json({ text: item.jobLead.rawSourceText || '' });
+}));
 workspace.get('/leads', handle(async (req, res) => {
   const userId = res.locals.user.id;
   const morning = req.query.view === 'morning';
   const social = req.query.view === 'social';
   const applied = req.query.view === 'applied';
+  const picked = req.query.view === 'picked';
   await wakeSnoozed(userId);
   const where = morning
     ? eligibleQueueItems(userId, new Date())
@@ -335,8 +352,8 @@ workspace.get('/leads', handle(async (req, res) => {
             ],
           },
         }
-      : applied
-        ? { userId, status: 'APPLIED' as const }
+      : picked ? { userId, status: 'PICKED' as const } : applied
+        ? { userId, status: 'APPLIED' as const,historyHidden:false }
         : { userId };
   let rows = await prisma.queueItem.findMany({
     where,
@@ -345,7 +362,7 @@ workspace.get('/leads', handle(async (req, res) => {
   });
   const profile = await prisma.candidateProfile.findUnique({ where: { userId } });
   const hasLegacyScore = rows.some(item => /\bSkills \d+\/40\b/.test(item.matchReason || ''));
-  if ((!rows.length && !social && !applied) || hasLegacyScore) {
+  if ((!rows.length && !social && !applied && !picked) || hasLegacyScore) {
     if (profile) {
       await syncUserQueue(userId, { skipAi: true });
       rows = await prisma.queueItem.findMany({
@@ -356,9 +373,9 @@ workspace.get('/leads', handle(async (req, res) => {
     }
   }
 
-  if (!social && !applied) rows = currentRecommendations(rows, candidateForRank(profile));
+  if (!social && !applied && !picked) rows = currentRecommendations(rows, candidateForRank(profile));
   let curatedFiltered = rows;
-  if (!social && !applied) {
+  if (!social && !applied && !picked) {
     const foreignRequested = profile?.location ? isExplicitForeignLocationQuery([profile.location.toLowerCase()]) : false;
     if (!foreignRequested) {
       const owned = rows.filter(item => item.jobLead.ownerId !== null);
@@ -577,7 +594,7 @@ workspace.post('/leads/:id/reextract', aiLimit, express.json({ limit: '100kb' })
   res.json({ ...updatedQueue, jobLead: jobDetails(updatedQueue.jobLead) });
 }));
 workspace.patch('/leads/:id', express.json({ limit: '1kb' }), handle(async (req, res) => {
-  const { status } = z.object({ status: z.enum(['APPLIED','QUEUED','SNOOZED','SKIPPED']) }).parse(req.body);
+  const { status } = z.object({ status: z.enum(['PICKED','APPLIED','QUEUED','SNOOZED','SKIPPED']) }).parse(req.body);
   const result = await prisma.queueItem.updateMany({ where: { userId: res.locals.user.id, jobLeadId: String(req.params.id) }, data: {
     status, appliedAt: status === 'APPLIED' ? new Date() : null, snoozedUntil: status === 'SNOOZED' ? new Date(Date.now() + 86400000) : null,
   } });

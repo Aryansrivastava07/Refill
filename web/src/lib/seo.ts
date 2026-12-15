@@ -43,7 +43,7 @@ const ROUTE_SEO: Record<string, RouteSeo> = {
   },
   integrations: {
     title: 'Demo Integrations & Digest Settings — Refill',
-    description: 'Explore Telegram capture, encrypted BYOK Gemini storage, Chrome extension autofill, and morning digest preferences in Refill.',
+    description: 'Explore Telegram capture, encrypted BYOK Gemini storage, Gmail applications, and morning digest preferences in Refill.',
     robots: PRIVATE_ROBOTS,
   },
 }

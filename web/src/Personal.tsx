@@ -1,6 +1,9 @@
+import { loadGoogle } from './SiteApply'
+import { WorkspaceChat } from './WorkspaceChat'
+import { ReferralHistory } from './SiteApply'
 import { Connections } from './Connections'
 import { LiveLeads, type Lead } from './LiveLeads'
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, request } from './lib/api'
 import { FileText, Loader2, Plus, RefreshCw, Upload, Pencil } from 'lucide-react'
 
@@ -50,13 +53,35 @@ function TaskForm({ submit, label, busyLabel = 'Working…', children, done }: {
 }
 export function AuthForm({ enter }: { enter: (user: Account) => void }) {
   const [register, setRegister] = useState(false)
+  const googleButton=useRef<HTMLDivElement>(null)
+  const onEnter=useRef(enter)
+  onEnter.current=enter
+  const [credential,setCredential]=useState('')
+  const [googleError,setGoogleError]=useState('')
+  useEffect(()=>{
+    let active=true
+    if(import.meta.env.VITE_GOOGLE_CLIENT_ID)void loadGoogle().then(()=>{
+      if(!active || !googleButton.current)return
+      const id=(window as unknown as {google:{accounts:{id:{initialize:(opts:object)=>void,renderButton:(el:Element,opts:object)=>void}}}}).google.accounts.id
+      id.initialize({client_id:import.meta.env.VITE_GOOGLE_CLIENT_ID,callback:async(r:{credential:string})=>{
+        if(!active)return
+        try{onEnter.current(await request<Account>('auth/google','POST',{credential:r.credential}))}
+        catch(e){if(e instanceof ApiError && e.status===409)setCredential(r.credential);setGoogleError(message(e))}
+      }})
+      id.renderButton(googleButton.current,{theme:'outline',size:'large'})
+    }).catch(e=>{if(active)setGoogleError(message(e))})
+    return ()=>{active=false}
+  },[])
   return <><div className="segments">{['Sign in', 'Create account'].map((label, i) => <button key={label} aria-pressed={register === Boolean(i)} onClick={() => setRegister(Boolean(i))}>{label}</button>)}</div>
     <TaskForm key={String(register)} label={register ? 'Create account' : 'Sign in'} submit={async data => enter(await request('auth/' + (register ? 'register' : 'login'), 'POST', Object.fromEntries(data)))}>
       {register && <label>Name<input name="name" autoComplete="name" required maxLength={100}/></label>}
       <label>Email<input type="email" name="email" autoComplete="email" maxLength={254} required/></label>
       <label>Password<input name="password" type="password" required minLength={register ? 12 : 1} maxLength={256} autoComplete={register ? 'new-password' : 'current-password'}/></label>
       {register && <small>Use at least 12 characters.</small>}
-    </TaskForm></>
+    </TaskForm><div ref={googleButton}/>{googleError && <p role="status">{googleError}</p>}
+    {credential && <TaskForm label="Continue with Google" submit={async form=>enter(await request('auth/google','POST',{credential,password:form.get('password')}))}>
+      <label>Refill password<input type="password" name="password" required autoComplete="current-password"/></label>
+    </TaskForm>}</>
 }
 function ProfileEditor({ profile, saved, close }: { profile: Profile, saved: (value: Profile) => void, close: () => void }) {
   const p = profile.parsedJson
@@ -213,15 +238,16 @@ function Keys({ account, update }: { account: Account, update: (a: Account) => v
   </article>
 }
 const tabSubtitles: Record<string, string> = {
-  queue: 'Relevant opportunities (50%+ match) ready for your morning review.',
+  queue: 'Swipe right to prepare an application, or left to skip.',
+  picked: 'Your picks, ready for applications and recruiter outreach.',
   leads: 'Curated and captured jobs matching your resume and preferences.',
   applied: 'Jobs you have marked as applied, kept for follow-ups and interview prep.',
   social: 'Jobs captured from Telegram, Instagram Reels, LinkedIn, and manual links.',
   profile: 'Your parsed resume powers match scores, outreach drafts, and tailored CVs.',
-  integrations: 'Connect Telegram, your personal Gemini key, browser extension, and morning digest.',
+  integrations: 'Connect Telegram, your personal Gemini key, application resumes, and morning digest.',
 }
 export function Personal({ tab }: { tab: string }) {
-  const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning' : tab === 'social' ? 'workspace/leads?view=social' : tab === 'applied' ? 'workspace/leads?view=applied' : 'workspace/leads'
+  const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning' : tab === 'social' ? 'workspace/leads?view=social' : tab === 'picked' ? 'workspace/leads?view=picked' : tab === 'applied' ? 'workspace/leads?view=applied' : 'workspace/leads'
   const [account, setAccount] = useState<Account | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [leads, setLeads] = useState<Lead[]>([])
@@ -263,7 +289,7 @@ export function Personal({ tab }: { tab: string }) {
         const user = await request<Account>('auth/me')
         if (!active) return
         setAccount(user)
-        if (tab === 'profile' || tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'applied') {
+        if (tab === 'profile' || tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'picked' || tab === 'applied') {
           const [prof, leadRows] = await Promise.all([
             request<Profile | null>('workspace/profile'),
             tab === 'profile' ? Promise.resolve(null) : request<Lead[]>(leadsPath),
@@ -309,22 +335,26 @@ export function Personal({ tab }: { tab: string }) {
     }
   }
   const current = tabs.find(t => t.id === tab) || tabs[0]
-  const isLeadTab = tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'applied'
+  const isLeadTab = tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'picked' || tab === 'applied'
   const signOut = account ? async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { showToast(message(e), 'error') } } : undefined
   return <main className="workspace"><WorkspaceNav tab={tab} personal onSignOut={signOut}/>
     {(loading || refreshing || extractingTask) && <div className="top-loader" aria-hidden="true"/>}
     <div className="workspace-title">
-      <div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1><p>{tabSubtitles[tab] || ''}</p></div>
+      <div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1><p>{tabSubtitles[tab] || ''}</p></div>
       {account && isLeadTab && <div className="toolbar-actions">
         {(tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 className="spin"/> : <RefreshCw/>}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
+        {tab==='applied' && leads.length>0 && <button onClick={async()=>{
+          if(!window.confirm('Clear application history? Applied jobs will stay out of the queue.'))return
+          try{await request('workspace/history/clear','POST');setLeads([])}catch(e){showToast(message(e),'error')}
+        }}>Clear history</button>}
         <button type="button" className="primary" onClick={() => setCapture(true)}><Plus/>Add lead</button>
       </div>}
     </div>
-    {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin"/><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button onClick={() => setReload(n => n + 1)}>Retry</button></div> : !account ? <div className="panel key-panel"><AuthForm enter={user => { setAccount(user); setReload(n => n + 1) }}/></div> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account} update={setAccount}/><Connections/></div> : <>
+    {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin"/><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button onClick={() => setReload(n => n + 1)}>Retry</button></div> : !account ? <div className="panel key-panel"><AuthForm enter={user => { setAccount(user); setReload(n => n + 1) }}/></div> : tab === 'chat' ? <WorkspaceChat/> : tab === 'referrals' ? <ReferralHistory/> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account} update={setAccount}/><Connections/></div> : <>
       {tab !== 'profile' && !hasKey && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> (or configure <code>GEMINI_API_KEY</code> in <code>.env</code>) to parse resumes, capture social leads, and build tailored CVs.</p>}
       {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey}/> : <>{capture && <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture onAsyncTask={taskId => { setCapture(false); setExtractingTask(taskId); showToast('Queued Reel for background extraction…', 'info') }} saved={async res => { setLeads(await request(leadsPath)); setCapture(false); showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success') }}/></Dialog>}
       {extractingTask && <div className="loader-banner" role="status"><Loader2 size={16} className="spin"/><span>Extracting Reel details in the background…</span></div>}
-      <LiveLeads key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null} : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill}/></>}
+      <LiveLeads picked={tab === 'picked'} key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null} : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill}/></>}
     </>}
     {account && <ApplyBotWidget hasProfile={Boolean(profile?.parsedJson)} jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))}/>}
   </main>

@@ -1,3 +1,4 @@
+import { OAuth2Client } from 'google-auth-library';
 import { Router } from 'express';
 import { randomBytes, createHash, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -85,10 +86,69 @@ auth.post('/login', authLimit, handle(async (req, res) => {
     const { passwordHash: _, ...safeUser } = user;
     sendSession(res, session.token, safeUser);
 }));
+auth.post('/google', authLimit, handle(async (req, res) => {
+    const { credential, password } = z.object({ credential: z.string().min(1).max(8000), password: z.string().max(256).optional() }).parse(req.body);
+    const audience = process.env.GOOGLE_CLIENT_ID;
+    if (!audience)
+        throw new HttpError(503, 'Configure Google sign-in on the API.');
+    const ticket = await new OAuth2Client(audience).verifyIdToken({ idToken: credential, audience }).catch(() => { throw new HttpError(401, 'Google sign-in expired. Choose your account again.'); });
+    const identity = ticket.getPayload();
+    if (!identity?.sub || !identity.email_verified || !identity.email)
+        throw new HttpError(401, 'Choose a verified Google account.');
+    const googleSubject = identity.sub;
+    let user = await prisma.user.findUnique({ where: { googleSubject }, select: publicFields });
+    if (!user) {
+        const email = identity.email.toLowerCase();
+        const existing = await prisma.user.findUnique({ where: { email }, select: { id: true, passwordHash: true, googleSubject: true } });
+        if (!password)
+            throw new HttpError(409, 'Enter your Refill password to link an existing account, or choose a backup password of at least 12 characters for a new account.');
+        if (existing) {
+            const [salt, digest] = existing.passwordHash.split(':');
+            const expected = Buffer.from(digest, 'hex');
+            const actual = await derive(password, salt, 64);
+            if (existing.googleSubject || expected.length !== actual.length || !timingSafeEqual(actual, expected))
+                throw new HttpError(403, 'Unable to link this account.');
+            user = await prisma.user.update({ where: { id: existing.id, AND: { googleSubject: null } }, data: { googleSubject }, select: publicFields });
+        }
+        else {
+            if (password.length < 12)
+                throw new HttpError(422, 'Use a backup password of at least 12 characters.');
+            const salt = randomBytes(16).toString('hex');
+            const passwordHash = salt + ':' + (await derive(password, salt, 64)).toString('hex');
+            user = await prisma.user.create({ data: { name: (identity.name || email).slice(0, 100), email, googleSubject, passwordHash }, select: publicFields });
+        }
+    }
+    const session = newSession();
+    await prisma.session.create({ data: { userId: user.id, ...session.record } });
+    sendSession(res, session.token, user);
+}));
 auth.get('/me', requireUser, (_req, res) => { res.json(withCapabilities(res.locals.user)); });
 auth.post('/logout', handle(async (req, res) => {
     const key = tokenHash(req);
     if (key)
         await prisma.session.deleteMany({ where: { tokenHash: key } });
+    res.clearCookie(cookie, cookieOptions).sendStatus(204);
+}));
+auth.get('/export', requireUser, handle(async (_req, res) => {
+    const userId = res.locals.user.id;
+    const [profile, jobs, resumes, tasks, preferences, referrals, messages] = await prisma.$transaction([
+        prisma.candidateProfile.findUnique({ where: { userId } }),
+        prisma.queueItem.findMany({ where: { userId }, include: { jobLead: true } }),
+        prisma.applicationResume.findMany({ where: { userId } }),
+        prisma.ingestionTask.findMany({ where: { userId } }),
+        prisma.user.findUnique({ where: { id: userId }, select: { digestEnabled: true, digestTimeIst: true, telegramUsername: true } }),
+        prisma.referralRequest.findMany({ where: { userId } }),
+        prisma.workspaceMessage.findMany({ where: { userId }, select: { prompt: true, reply: true, createdAt: true } }),
+    ]);
+    res.json({ messages, referrals, account: res.locals.user, preferences, profile, jobs, tasks, resumes: resumes.map(r => ({ name: r.name, slot: r.slot, base64: Buffer.from(r.content).toString('base64') })) });
+}));
+auth.delete('/account', authLimit, requireUser, handle(async (req, res) => {
+    const { password } = z.object({ password: z.string().min(1).max(256) }).parse(req.body);
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: res.locals.user.id }, select: { passwordHash: true } });
+    const [salt, hash] = user.passwordHash.split(':');
+    const derived = await derive(password, salt, 64);
+    if (!timingSafeEqual(derived, Buffer.from(hash, 'hex')))
+        throw new HttpError(403, 'Check your password.');
+    await prisma.user.delete({ where: { id: res.locals.user.id } });
     res.clearCookie(cookie, cookieOptions).sendStatus(204);
 }));

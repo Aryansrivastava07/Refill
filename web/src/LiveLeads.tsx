@@ -1,5 +1,7 @@
+import { SiteApply, BatchApplications, ReferralEmail } from './SiteApply'
 import { useEffect, useState, type FormEvent } from 'react'
 import { BookmarkPlus, Check, Clipboard, Clock3, ExternalLink, Globe, Inbox, Loader2, Mail, MapPin, MessageSquareText, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react'
+import { SwipeCard } from './SwipeCard'
 import { CvBuilder } from './CvBuilder'
 import { Dialog } from './Dialog'
 import { JobFacts, MatchDetails, matchedSkillSet, normalizeSkillKey, type Facts } from './JobFacts'
@@ -50,6 +52,9 @@ type SearchResponse = {
 }
 
 export type Lead = {
+  receipt?: {provider:string,recipient:string,reference?:string} | null
+  outcome?: string | null
+  emailDispatch?: string | null
   status: string
   appliedAt?: string | null
   matchScore: number
@@ -391,6 +396,21 @@ export function PublicJobs({ personal }: { personal: boolean }) {
   </main>
 }
 
+function SourceDescription({ id }: { id: string }) {
+  const [text, setText] = useState('')
+  const [loading, setLoading] = useState(false)
+  async function load() {
+    setLoading(true)
+    try {
+      const source = await request<{ text: string }>('workspace/leads/' + id + '/source')
+      setText(source.text || 'No additional source description was captured.')
+    } catch (e) { showToast(e instanceof Error ? e.message : 'Could not load description.', 'error') }
+    finally { setLoading(false) }
+  }
+  return text ? <details open><summary>Full captured description</summary><p style={{ whiteSpace: 'pre-wrap' }}>{text}</p></details>
+    : <button disabled={loading} onClick={load}>{loading ? 'Loading…' : 'Read full captured description'}</button>
+}
+
 function OutreachBox({ lead, copy }: { lead: Lead, copy: (text: string) => Promise<void> }) {
   const [kind, setKind] = useState<'email' | 'referral'>('email')
   const j = lead.jobLead
@@ -442,6 +462,7 @@ function LeadDetailView({
   onAddSkill?: (skill: string) => Promise<void>
   onCopy: (text: string) => Promise<void>
 }) {
+  const [proof,setProof]=useState('')
   const j = lead.jobLead
   return <>
     <div className="spread">
@@ -470,10 +491,17 @@ function LeadDetailView({
         <p>{j.sharedContent}</p>
       </section>
     )}
+    <SourceDescription key={j.id} id={j.id}/>
     <MatchDetails score={lead.matchScore} reason={lead.matchReason}/>
     {j.eligibility && j.eligibility !== j.location && <p className="meta"><strong>Eligibility:</strong> {j.eligibility}</p>}
     {lead.coldEmailBody && <OutreachBox lead={lead} copy={onCopy}/>}
     <ReferralFinderPanel company={j.company} role={j.role} location={j.location} personal autoLoad onCopy={onCopy}/>
+    {lead.receipt && <section><h3>Submission receipt</h3><p>{lead.receipt.provider} · {lead.receipt.recipient} · {lead.appliedAt?.slice(0,10)}</p>
+      {lead.receipt.reference && <p>Message ID · {lead.receipt.reference}</p>}
+      {lead.receipt.provider==='Lever' && <button onClick={async()=>{try{setProof((await request<{image:string}>('workspace/leads/'+j.id+'/proof')).image)}catch(e){showToast((e as Error).message,'info')}}}>View confirmation screenshot</button>}
+      {proof && <img style={{maxWidth:'100%'}} src={proof} alt="Employer submission confirmation"/>}
+    </section>}
+    <ReferralEmail key={j.id} lead={lead}/>
     <div className="detail-footer">
       <div className="actions">
         {lead.status === 'QUEUED' ? <>
@@ -485,7 +513,7 @@ function LeadDetailView({
       </div>
       <div className="actions">
         <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey}/>
-        {lead.status === 'QUEUED' && <button type="button" className="primary" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 className="spin"/> : <Check/>}Mark applied</button>}
+        {['QUEUED', 'PICKED'].includes(lead.status) && <button type="button" className="primary" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 className="spin"/> : <Check/>}Mark applied</button>}
       </div>
     </div>
   </>
@@ -518,6 +546,7 @@ function CaptionPasteForm({
 export function LiveLeads({
   leads,
   queue,
+  picked = false,
   social = false,
   applied = false,
   hasKey,
@@ -529,6 +558,7 @@ export function LiveLeads({
 }: {
   leads: Lead[]
   queue: boolean
+  picked?: boolean
   social?: boolean
   applied?: boolean
   hasKey?: boolean
@@ -540,11 +570,12 @@ export function LiveLeads({
 }) {
   const [busy, setBusy] = useState('')
   const [detailId, setDetailId] = useState('')
+  const [applying, setApplying] = useState<Lead | null>(null)
   const [pasteId, setPasteId] = useState('')
   const [pasteText, setPasteText] = useState('')
   const [filters, setFilters] = useState<JobFilterState>(emptyJobFilters)
   const expired = (l: Lead) => l.jobLead.linkStatus === 'EXPIRED' || Boolean(l.jobLead.deadline && Date.parse(l.jobLead.deadline) < Date.now())
-  const baseRows = queue
+  const baseRows = picked ? leads.filter(l => l.status === 'PICKED') : queue
     ? leads.filter(l => l.status === 'QUEUED' && !expired(l))
     : applied
       ? leads.filter(l => l.status === 'APPLIED')
@@ -558,7 +589,8 @@ export function LiveLeads({
     try {
       await request('workspace/leads/' + id, 'PATCH', { status })
       update(id, status)
-      showToast('Lead status updated.', 'success')
+      if (status === 'PICKED') setApplying(leads.find(l => l.jobLead.id === id) || null)
+      else showToast('Lead status updated.', 'success')
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Update failed.', 'error')
     } finally {
@@ -609,6 +641,7 @@ export function LiveLeads({
         : 'No matching leads found yet. Upload your resume in Profile & Resume or refresh matches.'
 
   return <>
+    {picked && <BatchApplications leads={rows} sent={id=>update(id,'APPLIED')}/>}
     {baseRows.length > 0 && (
       <JobFiltersBar
         items={baseRows.map(l => ({ ...l.jobLead, status: l.status }))}
@@ -620,12 +653,12 @@ export function LiveLeads({
     )}
     {!rows.length && <div className="panel empty">
       <Inbox/>
-      <h2>{hasFilters ? 'No matching leads for these filters' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
-      <p>{hasFilters ? 'Reset filters to see all matching leads.' : emptyMessage}</p>
+      <h2>{hasFilters ? 'No matching leads for these filters' : picked ? 'No picked jobs yet' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
+      <p>{hasFilters ? 'Reset filters to see all matching leads.' : picked ? 'Pick a job from your morning queue to see it here.' : emptyMessage}</p>
       {hasFilters ? <button type="button" onClick={() => setFilters(emptyJobFilters)}>Clear filters</button> : applied && <a href="#account/queue" className="button">Review Morning queue</a>}
     </div>}
-    {rows.length > 0 && <div className="personal-leads">
-      {rows.map(l => {
+    {rows.length > 0 && <div className={queue ? "swipe-deck" : "personal-leads"}>
+      {(queue ? rows.slice(0, 1) : rows).map(l => {
         const j = l.jobLead
         const isExpired = expired(l)
         const matchedSet = matchedSkillSet(candidateSkills, l.matchReason)
@@ -643,7 +676,7 @@ export function LiveLeads({
         const cardApplyUrl = realApplyUrl(j, isExpired)
         const forwarded = isForwardedLead(j)
         const hasSharedPostLink = Boolean(j.sourceUrl) && (forwarded || isSocialPostHref(j.sourceUrl))
-        return <article key={j.id} className="panel lead-card">
+        return <SwipeCard key={j.id} active={queue} busy={!!busy} remaining={rows.length} onDecision={pick => change(j.id, pick ? 'PICKED' : 'SKIPPED')}>
           <div className="lead-card-head">
             <CompanyMonogram company={j.company}/>
             <div className="lead-card-title">
@@ -652,6 +685,7 @@ export function LiveLeads({
             </div>
             <div className="lead-card-score">
               <span className="badge badge-score">{l.matchScore}%</span>
+              {forwarded && <span className="badge">Social lead</span>}
               {l.matchReason?.includes('Stretch role:') && <span className="badge badge-warn">{l.matchReason.slice(l.matchReason.indexOf('Stretch role:')).split('\n')[0]}</span>}
               <span className={'lead-state' + (isExpired || unindexed ? ' warn' : '')}>
                 {l.status === 'APPLIED' && l.appliedAt
@@ -678,6 +712,12 @@ export function LiveLeads({
           <div className="lead-card-actions">
             <div className="lead-card-group">
               <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
+              {l.status === 'PICKED' && <span>{l.emailDispatch === 'pending' ? 'Awaiting confirmation' : j.recruiterEmail ? 'Ready to send' : 'Needs your input'}</span>}
+              {l.status === 'PICKED' && <button disabled={!!l.emailDispatch} onClick={() => setApplying(l)}>{l.emailDispatch ? 'Check submission status' : 'Review application'}</button>}
+              {l.status === 'APPLIED' && <label>Outcome<select value={l.outcome || ''} onChange={async e=>{
+                const outcome=e.target.value
+                try{await request('workspace/leads/'+j.id+'/outcome','PATCH',{outcome});replace?.({...l,outcome})}catch(err){showToast((err as Error).message,'error')}
+              }}><option value="" disabled>Awaiting reply</option>{['Interview','Offer','Not selected'].map(o=><option key={o}>{o}</option>)}</select></label>}
               <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey} compact/>
               {hasSharedPostLink && j.sourceUrl
                 ? <a className="button btn-compact" href={j.sourceUrl} target="_blank" rel="noreferrer" aria-label={`View shared post for ${j.role} at ${j.company}`}><ExternalLink/>Shared post</a>
@@ -686,15 +726,18 @@ export function LiveLeads({
                   : null}
               {cardApplyUrl && <a className="button btn-compact" href={cardApplyUrl} target="_blank" rel="noreferrer" aria-label={`Apply to ${j.role} at ${j.company}`}><ExternalLink/>Apply</a>}
             </div>
-            {unindexed && replace && hasKey
+            {queue ? null : unindexed && replace && hasKey
               ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => reextract(j.id)}>{busy === j.id ? <Loader2 className="spin"/> : <RefreshCw/>}{busy === j.id ? 'Re-indexing…' : 'Re-index'}</button>
-              : l.status === 'QUEUED'
+              : ['QUEUED', 'PICKED'].includes(l.status)
                 ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => change(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 className="spin"/> : <Check/>}Mark applied</button>
                 : <button type="button" className="btn-compact" disabled={!!busy} onClick={() => change(j.id, 'QUEUED')}>{busy === j.id && <Loader2 className="spin"/>}Requeue</button>}
           </div>
-        </article>
+        </SwipeCard>
       })}
     </div>}
+    {applying && <SiteApply key={applying.jobLead.id} lead={applying} saveDraft={(subject,message)=>replace?.({...applying,status:'PICKED',coldEmailSubject:subject,coldEmailBody:message})} close={() => setApplying(null)} done={() => {
+      update(applying.jobLead.id,'APPLIED'); setApplying(null); showToast('Application submitted. Find it in Applied.', 'success')
+    }}/>}
     {detailLead && <Dialog title={detailLead.jobLead.role + ' · ' + detailLead.jobLead.company} close={() => { setDetailId(''); if (pasteId === detailLead.jobLead.id) setPasteId('') }} busy={!!busy}>
       <div className="lead-detail-modal">
         <LeadDetailView

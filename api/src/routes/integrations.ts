@@ -1,15 +1,12 @@
 import express, { Router } from 'express';
-import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
+import { createHmac, randomInt } from 'node:crypto';
 import { Prisma } from '@prisma/client';
-import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { answerApplicationQuestion } from '../lib/applyAssistant.js';
 import { prisma } from '../lib/prisma.js';
 import { botCall, effectiveWebhookOrigin, effectiveWebhookSecret, getBotUsername, isTelegramPollingEnabled } from '../lib/telegram.js';
 import { HttpError, handle } from '../middleware/errorHandler.js';
 
-export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 export const codeHash = (code: string) => createHmac('sha256', Buffer.from(env.ENCRYPTION_KEY, 'hex')).update('telegram:' + code).digest('hex');
 
 export const integrations = Router();
@@ -24,13 +21,12 @@ function telegramMode() {
 integrations.get('/', handle(async (_req, res) => {
   const u = await prisma.user.findUniqueOrThrow({
     where: { id: res.locals.user.id },
-    select: { digestEnabled: true, digestTimeIst: true, telegramChatId: true, extensionTokenHash: true },
+    select: { digestEnabled: true, digestTimeIst: true, telegramChatId: true },
   });
   res.json({
     digestEnabled: u.digestEnabled,
     digestTimeIst: u.digestTimeIst,
     telegramLinked: !!u.telegramChatId,
-    extensionPaired: !!u.extensionTokenHash,
     botUsername: getBotUsername(),
     telegramConfigured: telegramMode() !== 'unconfigured',
     telegramMode: telegramMode(),
@@ -81,48 +77,3 @@ integrations.delete('/telegram', handle(async (_req, res) => {
   await prisma.user.update({ where: { id: res.locals.user.id }, data: { telegramChatId: null, telegramUsername: null, telegramLinkCode: null, telegramLinkExpiresAt: null } });
   res.sendStatus(204);
 }));
-
-integrations.post('/extension', handle(async (_req, res) => {
-  const token = randomBytes(32).toString('hex');
-  await prisma.user.update({ where: { id: res.locals.user.id }, data: { extensionTokenHash: tokenHash(token) } });
-  res.json({ token });
-}));
-
-integrations.delete('/extension', handle(async (_req, res) => {
-  await prisma.user.update({ where: { id: res.locals.user.id }, data: { extensionTokenHash: null } });
-  res.sendStatus(204);
-}));
-
-export const extensionProfile = handle(async (req, res) => {
-  res.set('Cache-Control', 'no-store');
-  const token = /^Bearer ([a-f0-9]{64})$/.exec(req.header('authorization') || '')?.[1];
-  const user = token && await prisma.user.findUnique({
-    where: { extensionTokenHash: tokenHash(token) },
-    select: {
-      profile: {
-        select: { fullName: true, email: true, phone: true, location: true, linkedinUrl: true, githubUrl: true, portfolioUrl: true },
-      },
-    },
-  });
-  if (!user) throw new HttpError(401, 'Pair the extension again in Integrations.');
-  if (!user.profile) throw new HttpError(404, 'Parse your resume in Refill first.');
-  res.json(user.profile);
-});
-
-export const extensionAiLimit = rateLimit({
-  windowMs: 60_000,
-  limit: 25,
-  validate: { xForwardedForHeader: false },
-  message: { error: 'Too many form assistant requests. Wait a moment before asking again.' },
-});
-
-export const extensionAnswerQuestion = handle(async (req, res) => {
-  res.set('Cache-Control', 'no-store');
-  const token = /^Bearer ([a-f0-9]{64})$/.exec(req.header('authorization') || '')?.[1];
-  const user = token && await prisma.user.findUnique({
-    where: { extensionTokenHash: tokenHash(token) },
-    select: { id: true },
-  });
-  if (!user) throw new HttpError(401, 'Pair the extension again in Integrations.');
-  res.json(await answerApplicationQuestion(user.id, req.body));
-});

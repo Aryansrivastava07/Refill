@@ -1,5 +1,8 @@
 # Refill — Architecture, Features, Utilities & Data Crawling Guide
 
+The former extension integration described in this historical overview has been retired. See [website applications](SITE_APPLICATIONS.md) for the current application, OAuth and deployment flows.
+
+
 Comprehensive technical reference of **Refill** across the TypeScript Express API ([api/](../api/)), React 19 + Vite frontend ([web/](../web/)), standalone Python ingestion & async reel worker ([worker/](../worker/)), MV3 Chrome Extension ([extension/](../extension/)), PostgreSQL + `pgvector` schema ([schema.prisma](../api/prisma/schema.prisma)), and GitHub Actions workflows ([scheduler.yml](../.github/workflows/scheduler.yml)).
 
 ---

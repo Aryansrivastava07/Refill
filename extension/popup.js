@@ -27,7 +27,7 @@ async function sync(connection) {
 async function display() {
   await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
   const { connection } = await chrome.storage.local.get('connection');
-  el('bot').hidden = el('fill').hidden = el('disconnect').hidden = !connection;
+  el('apply').hidden = el('bot').hidden = el('fill').hidden = el('disconnect').hidden = !connection;
   el('pair').hidden = !!connection;
 }
 
@@ -61,17 +61,21 @@ el('disconnect').onclick = () =>
     return 'Disconnected.';
   });
 
-el('fill').onclick = () =>
+async function applyOrFill(submit) {
   perform(async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id || !tab.url) throw Error('Open a supported application page first.');
     const { connection } = await chrome.storage.local.get('connection');
     const profile = await sync(connection);
-    const result = await chrome.tabs.sendMessage(tab.id, { type: 'REFILL_FILL', profile }, { frameId: 0 }).catch(() => {
+    const result = await chrome.tabs.sendMessage(tab.id, { type: submit ? 'REFILL_SUBMIT' : 'REFILL_FILL', profile }, { frameId: 0 }).catch(() => {
       throw Error('Refresh this job application tab and try again.');
     });
-    return result.count + ' empty fields filled. Review before submitting.';
+    return result.message || (result.count + ' empty fields filled. Review before submitting.');
   });
+
+}
+el('fill').onclick = () => applyOrFill(false);
+el('apply').onclick = () => applyOrFill(true);
 
 el('bot').onclick = () =>
   perform(async () => {

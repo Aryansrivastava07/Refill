@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
+import { ResumeLibrary } from './SiteApply'
 import { Loader2 } from 'lucide-react'
 import { request } from './lib/api'
 import { showToast } from './Toast'
 
 type Settings = {
   telegramLinked: boolean
-  extensionPaired: boolean
   digestEnabled: boolean
   digestTimeIst: string
   botUsername: string
@@ -16,7 +16,6 @@ type Settings = {
 export function Connections() {
   const [settings, setSettings] = useState<Settings>()
   const [code, setCode] = useState('')
-  const [pair, setPair] = useState('')
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
   const path = 'workspace/integrations'
@@ -58,19 +57,18 @@ export function Connections() {
       </div>
     </article>
 
-    <article className="panel integration-card">
-      <div className="integration-body">
-        <h2>Extension bot &amp; autofill</h2>
-        <p>Paste a pairing string into the Refill Chrome extension to autofill contact fields and open the floating AI bot on job forms (Gemini + free lightweight fallback).</p>
-        {pair && <div className="pairing-row">
-          <label>Pairing string<input aria-label="Pairing string" readOnly type="password" value={pair} onFocus={e => e.target.select()}/></label>
-          <button type="button" onClick={() => run(async () => { await navigator.clipboard.writeText(pair); showToast('Pairing string copied.', 'success') })}>Copy</button>
-        </div>}
-      </div>
-      <div className="integration-foot actions">
-        <button type="button" className="primary" disabled={pending} onClick={() => run(async () => { const { token } = await request<{ token: string }>(path + '/extension', 'POST'); setPair(new URL(import.meta.env.VITE_API_URL || location.origin, location.href).origin + '#' + token); showToast('Pairing string ready.', 'success') })}>{pending && <Loader2 className="spin"/>}{settings.extensionPaired ? 'Replace pairing string' : 'Pair extension'}</button>
-        {settings.extensionPaired && <button type="button" disabled={pending} onClick={() => run(async () => { await request(path + '/extension', 'DELETE'); setPair(''); showToast('Extension access revoked.', 'info') })}>{pending && <Loader2 className="spin"/>}Revoke access</button>}
-      </div>
+    <ResumeLibrary/>
+    <article className="panel modal-form"><h2>Account data</h2>
+      <button disabled={pending} onClick={()=>run(async()=>{
+        const data=await request('auth/export')
+        const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
+        const a=document.createElement('a');a.href=url;a.download='refill-workspace.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+      })}>Download my data</button>
+      <details><summary>Delete my account</summary><form className="modal-form" onSubmit={async e=>{
+        e.preventDefault();const password=new FormData(e.currentTarget).get('password')
+        if(!window.confirm('Permanently delete your Refill account, resumes and applications?'))return
+        setPending(true);try{await request('auth/account','DELETE',{password});location.hash='';location.reload()}catch(e){showToast((e as Error).message,'error')}finally{setPending(false)}
+      }}><label>Confirm password<input required type="password" name="password" autoComplete="current-password"/></label><button disabled={pending}>Permanently delete account</button></form></details>
     </article>
 
     <article className="panel integration-card">

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Refill Application Bot & Autofill",
   "version": "2.1.0",
-  "description": "Floating AI assistant and ATS autofill for job application forms using your synced Refill resume. Never auto-submits.",
+  "description": "Floating AI assistant and ATS autofill for job application forms using your synced Refill resume. Supports user-triggered submission.",
   "permissions": [
     "activeTab",
     "storage"
