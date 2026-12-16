@@ -72,16 +72,47 @@ export function AuthForm({ enter }: { enter: (user: Account) => void }) {
     }).catch(e=>{if(active)setGoogleError(message(e))})
     return ()=>{active=false}
   },[])
-  return <><div className="segments">{['Sign in', 'Create account'].map((label, i) => <button key={label} aria-pressed={register === Boolean(i)} onClick={() => setRegister(Boolean(i))}>{label}</button>)}</div>
-    <TaskForm key={String(register)} label={register ? 'Create account' : 'Sign in'} submit={async data => enter(await request('auth/' + (register ? 'register' : 'login'), 'POST', Object.fromEntries(data)))}>
-      {register && <label>Name<input name="name" autoComplete="name" required maxLength={100}/></label>}
-      <label>Email<input type="email" name="email" autoComplete="email" maxLength={254} required/></label>
-      <label>Password<input name="password" type="password" required minLength={register ? 12 : 1} maxLength={256} autoComplete={register ? 'new-password' : 'current-password'}/></label>
-      {register && <small>Use at least 12 characters.</small>}
-    </TaskForm><div ref={googleButton}/>{googleError && <p role="status">{googleError}</p>}
-    {credential && <TaskForm label="Continue with Google" submit={async form=>enter(await request('auth/google','POST',{credential,password:form.get('password')}))}>
-      <label>Refill password<input type="password" name="password" required autoComplete="current-password"/></label>
-    </TaskForm>}</>
+  return <div className="auth-shell">
+    <section className="panel auth-card" aria-label={register ? 'Create account' : 'Sign in'}>
+      <div className="auth-head">
+        <span className="eyebrow">Refill workspace</span>
+        <h1>{register ? 'Create your account' : 'Welcome back'}</h1>
+        <p>{register ? 'Set up your workspace for morning job matches, resumes, and tailored applications.' : 'Sign in to access your morning queue, saved resumes, and AI outreach.'}</p>
+      </div>
+      <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
+        {['Sign in', 'Create account'].map((label, i) => (
+          <button
+            type="button"
+            role="tab"
+            key={label}
+            aria-selected={register === Boolean(i)}
+            aria-pressed={register === Boolean(i)}
+            onClick={() => setRegister(Boolean(i))}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <TaskForm key={String(register)} label={register ? 'Create account' : 'Sign in'} busyLabel={register ? 'Creating account…' : 'Signing in…'} submit={async data => enter(await request('auth/' + (register ? 'register' : 'login'), 'POST', Object.fromEntries(data)))}>
+        {register && <label><span>Full name</span><input name="name" autoComplete="name" required maxLength={100} placeholder="Aryan Srivastava"/></label>}
+        <label><span>Email</span><input type="email" name="email" autoComplete="email" maxLength={254} required placeholder="you@example.com"/></label>
+        <label><span>Password</span><input name="password" type="password" required minLength={register ? 12 : 1} maxLength={256} autoComplete={register ? 'new-password' : 'current-password'} placeholder={register ? 'At least 12 characters' : 'Enter your password'}/></label>
+        {register && <small>Use at least 12 characters.</small>}
+      </TaskForm>
+      {import.meta.env.VITE_GOOGLE_CLIENT_ID && (
+        <>
+          <div className="auth-divider"><span>or continue with</span></div>
+          <div className="auth-google" ref={googleButton}/>
+        </>
+      )}
+      {googleError && <p className="site-apply-alert" role="status">{googleError}</p>}
+      {credential && (
+        <TaskForm label="Link Google account" submit={async form => enter(await request('auth/google', 'POST', { credential, password: form.get('password') }))}>
+          <label><span>Confirm your Refill password</span><input type="password" name="password" required autoComplete="current-password"/></label>
+        </TaskForm>
+      )}
+    </section>
+  </div>
 }
 function ProfileEditor({ profile, saved, close }: { profile: Profile, saved: (value: Profile) => void, close: () => void }) {
   const p = profile.parsedJson
@@ -339,18 +370,20 @@ export function Personal({ tab }: { tab: string }) {
   const signOut = account ? async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { showToast(message(e), 'error') } } : undefined
   return <main className="workspace"><WorkspaceNav tab={tab} personal onSignOut={signOut}/>
     {(loading || refreshing || extractingTask) && <div className="top-loader" aria-hidden="true"/>}
-    <div className="workspace-title">
-      <div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1><p>{tabSubtitles[tab] || ''}</p></div>
-      {account && isLeadTab && <div className="toolbar-actions">
-        {(tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 className="spin"/> : <RefreshCw/>}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
-        {tab==='applied' && leads.length>0 && <button onClick={async()=>{
-          if(!window.confirm('Clear application history? Applied jobs will stay out of the queue.'))return
-          try{await request('workspace/history/clear','POST');setLeads([])}catch(e){showToast(message(e),'error')}
-        }}>Clear history</button>}
-        <button type="button" className="primary" onClick={() => setCapture(true)}><Plus/>Add lead</button>
-      </div>}
-    </div>
-    {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin"/><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button onClick={() => setReload(n => n + 1)}>Retry</button></div> : !account ? <div className="panel key-panel"><AuthForm enter={user => { setAccount(user); setReload(n => n + 1) }}/></div> : tab === 'chat' ? <WorkspaceChat/> : tab === 'referrals' ? <ReferralHistory/> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account} update={setAccount}/><Connections/></div> : <>
+    {account && (
+      <div className="workspace-title">
+        <div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1><p>{tabSubtitles[tab] || ''}</p></div>
+        {isLeadTab && <div className="toolbar-actions">
+          {(tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 className="spin"/> : <RefreshCw/>}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
+          {tab==='applied' && leads.length>0 && <button type="button" onClick={async()=>{
+            if(!window.confirm('Clear application history? Applied jobs will stay out of the queue.'))return
+            try{await request('workspace/history/clear','POST');setLeads([])}catch(e){showToast(message(e),'error')}
+          }}>Clear history</button>}
+          <button type="button" className="primary" onClick={() => setCapture(true)}><Plus/>Add lead</button>
+        </div>}
+      </div>
+    )}
+    {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin"/><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button type="button" onClick={() => setReload(n => n + 1)}>Retry</button></div> : !account ? <AuthForm enter={user => { setAccount(user); setReload(n => n + 1) }}/> : tab === 'chat' ? <WorkspaceChat/> : tab === 'referrals' ? <ReferralHistory/> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account} update={setAccount}/><Connections/></div> : <>
       {tab !== 'profile' && !hasKey && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> (or configure <code>GEMINI_API_KEY</code> in <code>.env</code>) to parse resumes, capture social leads, and build tailored CVs.</p>}
       {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey}/> : <>{capture && <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture onAsyncTask={taskId => { setCapture(false); setExtractingTask(taskId); showToast('Queued Reel for background extraction…', 'info') }} saved={async res => { setLeads(await request(leadsPath)); setCapture(false); showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success') }}/></Dialog>}
       {extractingTask && <div className="loader-banner" role="status"><Loader2 size={16} className="spin"/><span>Extracting Reel details in the background…</span></div>}

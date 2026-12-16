@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { prisma } from './prisma.js';
 import { decryptSecret } from './crypto.js';
 import { extract } from './gemini.js';
+import { callLightweightFallback } from './lightweightLlm.js';
 import { env } from '../config/env.js';
 import { classifyJobRegion, isExplicitForeignLocationQuery, selectIndiaPreferredMix } from './indiaPreference.js';
 import { curatedLimit, minimumMatch } from './morningQueue.js';
@@ -50,13 +51,119 @@ export function resolveKey(geminiApiKeyEnc) {
     }
     return serverKey;
 }
+const OUTREACH_SYSTEM_PROMPT = [
+    'You write high-converting, concise, human-sounding cold application emails and referral DMs for software/tech roles.',
+    'Return strictly valid JSON with keys: coldEmailSubject, coldEmailBody, referralDmBody.',
+    'Rules:',
+    '- coldEmailSubject: specific and professional (<= 90 chars), referencing the exact role and 1-2 core strengths (e.g. "Full Stack Engineer Application — TypeScript & React (3+ yrs)"). Avoid generic phrases like "Interest in the ... role".',
+    '- coldEmailBody: 110-175 words, first-person, tailored specifically to the job description/company and grounded strictly in facts from the candidate profile/resume.',
+    '  Structure: (1) Direct, specific opening tying your background to what the role/team is building; (2) 2-3 concrete proof points using the candidate\'s overlapping skills, experience, and real projects/achievements; (3) Clear call to action noting attached resume and portfolio/GitHub/LinkedIn links if provided; (4) Professional sign-off with the candidate\'s name.',
+    '- referralDmBody: 55-90 words tailored for a LinkedIn DM asking an employee/manager for a referral, citing 1-2 relevant skills or project highlights.',
+    '- NEVER invent companies, metrics, degrees, or skills not present in the supplied JSON.',
+].join('\n');
+function extractProjectsFromProfile(profile) {
+    const parsed = profile?.parsedJson;
+    return Array.isArray(parsed?.projects)
+        ? parsed.projects.filter((p) => typeof p === 'string' && p.trim().length > 0).slice(0, 4)
+        : [];
+}
+/** Builds a tailored deterministic outreach draft grounded in overlapping skills and profile facts when LLMs are unavailable. */
+export function smartFallbackDraft(job, name, profile) {
+    const cleanName = profile?.fullName?.trim() || name.trim() || 'Candidate';
+    const jobSkills = (job.skills || []).map(s => s.trim()).filter(Boolean);
+    const candSkills = (profile?.skills || []).map(s => s.trim()).filter(Boolean);
+    const candLower = new Set(candSkills.map(s => s.toLowerCase()));
+    const matched = jobSkills.filter(s => candLower.has(s.toLowerCase()));
+    const highlighted = (matched.length ? matched : candSkills.length ? candSkills : jobSkills).slice(0, 4);
+    const expPart = typeof profile?.yearsOfExperience === 'number' && profile.yearsOfExperience > 0
+        ? `${profile.yearsOfExperience}+ years of hands-on experience`
+        : profile?.experienceLevel && profile.experienceLevel !== 'UNKNOWN'
+            ? `${profile.experienceLevel.toLowerCase()} background`
+            : 'hands-on engineering experience';
+    const skillPhrase = highlighted.length ? highlighted.join(', ') : 'modern software engineering';
+    const projects = extractProjectsFromProfile(profile ?? null);
+    const projectLine = projects[0] ? `\n\nMost recently, I worked on ${projects[0].replace(/\.+$/, '')}.` : '';
+    const links = [profile?.githubUrl, profile?.linkedinUrl, profile?.portfolioUrl].filter(Boolean);
+    const linksLine = links.length ? `\nLinks: ${links.join(' · ')}` : '';
+    const coldEmailSubject = `${job.role} Application — ${cleanName}${highlighted.length ? ` (${highlighted.slice(0, 2).join(' & ')})` : ''}`.slice(0, 120);
+    const coldEmailBody = [
+        `Hi ${job.company} Hiring Team,`,
+        '',
+        `I'm applying for the ${job.role} role at ${job.company}. With ${expPart} working with ${skillPhrase}, I'd love to contribute to your engineering team.${projectLine}`,
+        '',
+        `I've attached my resume with further details on my work and outcomes.${linksLine}`,
+        '',
+        `Would you have a few minutes this week to connect if my background aligns with what you're looking for?`,
+        '',
+        'Best regards,',
+        cleanName,
+    ].join('\n');
+    const referralDmBody = `Hi! I'm ${cleanName} (${expPart} in ${skillPhrase}) and I'm very interested in the ${job.role} opening at ${job.company}. Would you be open to sharing any advice or referring me if my profile looks like a fit? Happy to share my resume. Thanks!`;
+    return { coldEmailSubject, coldEmailBody, referralDmBody };
+}
+export async function generateOutreachDraftWithMeta(params) {
+    const { geminiKey, candidateName, profile, job, deps } = params;
+    const projects = extractProjectsFromProfile(profile);
+    const payload = JSON.stringify({
+        candidate: {
+            name: profile?.fullName || candidateName,
+            experienceLevel: profile?.experienceLevel || 'UNKNOWN',
+            yearsOfExperience: profile?.yearsOfExperience ?? null,
+            location: profile?.location || '',
+            skills: (profile?.skills || []).slice(0, 20),
+            targetRoles: (profile?.targetRoles || []).slice(0, 8),
+            projects,
+            links: {
+                github: profile?.githubUrl || '',
+                linkedin: profile?.linkedinUrl || '',
+                portfolio: profile?.portfolioUrl || '',
+            },
+            resumeHighlights: (profile?.rawResumeText || '').slice(0, 1400),
+        },
+        job: {
+            company: job.company,
+            role: job.role,
+            location: job.location || '',
+            workMode: job.workMode || 'UNKNOWN',
+            experienceLevel: job.experienceLevel || 'UNKNOWN',
+            skills: (job.skills || []).slice(0, 15),
+            summary: job.summary || '',
+            description: (job.rawSourceText || '').slice(0, 1800),
+        },
+    });
+    if (geminiKey?.trim()) {
+        try {
+            const runGemini = deps?.runGemini ?? extract;
+            const result = await runGemini(geminiKey.trim(), OUTREACH_SYSTEM_PROMPT, [{ text: payload }], draftSchema);
+            return { ...result, provider: 'gemini', modelUsed: env.GEMINI_MODEL };
+        }
+        catch (err) {
+            console.warn('[outreach:gemini-failed]', err instanceof Error ? err.message : 'failed');
+        }
+    }
+    try {
+        const runFallback = deps?.runFallback ?? callLightweightFallback;
+        const result = await runFallback({
+            systemPrompt: OUTREACH_SYSTEM_PROMPT,
+            userPrompt: payload,
+            schema: draftSchema,
+        });
+        return { ...result.data, provider: result.provider, modelUsed: result.modelUsed };
+    }
+    catch (err) {
+        console.warn('[outreach:fallback-failed]', err instanceof Error ? err.message : 'failed');
+    }
+    const fallback = smartFallbackDraft(job, candidateName, profile);
+    return { ...fallback, provider: 'profile', modelUsed: 'profile-template' };
+}
 export async function generateOutreachDraft(key, candidateName, profile, job) {
-    return extract(key, 'Write a short first-person cold email and referral DM for this candidate and job. Use only supplied facts.', [{
-            text: JSON.stringify({
-                candidate: { name: profile?.fullName || candidateName, skills: profile?.skills || [], targetRoles: profile?.targetRoles || [] },
-                job: { company: job.company, role: job.role, skills: job.skills, description: job.rawSourceText?.slice(0, 2000) || '' },
-            }),
-        }], draftSchema);
+    const { coldEmailSubject, coldEmailBody, referralDmBody } = await generateOutreachDraftWithMeta({
+        geminiKey: key,
+        candidateName,
+        profile,
+        job,
+    });
+    return { coldEmailSubject, coldEmailBody, referralDmBody };
 }
 const leadsSyncLimit = 25;
 async function findPgVectorGlobalShortlist(userId, indiaOnly) {

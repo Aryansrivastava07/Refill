@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, ExternalLink, Loader2 } from 'lucide-react'
+import { Check, ExternalLink, Loader2, Sparkles } from 'lucide-react'
 import { request } from './lib/api'
 import { Dialog } from './Dialog'
 import type { Lead } from './LiveLeads'
@@ -184,6 +184,15 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?
   )
 }
 
+function isGenericDraft(subject: string, body: string) {
+  return (
+    !subject.trim() ||
+    !body.trim() ||
+    /^Interest in the .+ role$/i.test(subject.trim()) ||
+    /Could we discuss the role and the experience you are looking for\?/i.test(body)
+  )
+}
+
 export function SiteApply({
   lead,
   close,
@@ -214,6 +223,12 @@ export function SiteApply({
         job.role +
         ' position. I have attached my resume.',
   )
+  const [drafting, setDrafting] = useState(false)
+  const [draftModel, setDraftModel] = useState('')
+  const [draftError, setDraftError] = useState('')
+  const autoDrafted = useRef(false)
+  const saveDraftRef = useRef(saveDraft)
+  saveDraftRef.current = saveDraft
   const [fields, setFields] = useState<Field[]>([])
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [prepState, setPrepState] = useState<'checking' | 'ready' | 'fallback'>(() =>
@@ -222,6 +237,34 @@ export function SiteApply({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const path = 'workspace/leads/' + job.id
+
+  async function generateAiMail() {
+    setDrafting(true)
+    setDraftError('')
+    try {
+      const res = await request<{
+        coldEmailSubject: string
+        coldEmailBody: string
+        provider?: string
+        modelUsed?: string
+      }>(path + '/draft-ai', 'POST', {})
+      setSubject(res.coldEmailSubject)
+      setMessage(res.coldEmailBody)
+      setDraftModel(res.provider === 'profile' ? 'Profile draft' : res.modelUsed || res.provider || 'AI')
+      saveDraftRef.current(res.coldEmailSubject, res.coldEmailBody)
+    } catch (e) {
+      setDraftError((e as Error).message)
+    } finally {
+      setDrafting(false)
+    }
+  }
+
+  useEffect(() => {
+    if (channel !== 'gmail' || !email || autoDrafted.current) return
+    if (!isGenericDraft(lead.coldEmailSubject || '', lead.coldEmailBody || '')) return
+    autoDrafted.current = true
+    void generateAiMail()
+  }, [channel, email, path])
   useEffect(() => {
     let current = true
     setError('')
@@ -297,8 +340,10 @@ export function SiteApply({
     }
   }
   const externalUrl = job.applyUrl || job.sourceUrl || ''
-  const showInlineForm = (channel === 'gmail' && Boolean(email) && prepState === 'ready') ||
-    (channel === 'board' && board && prepState === 'ready')
+  const isGmail = channel === 'gmail' && Boolean(email)
+  const isBoard = channel === 'board' && board
+  const showInlineForm = isGmail || (isBoard && prepState === 'ready')
+  const gmailReady = isGmail && prepState === 'ready'
   const gmailDraftHref = 'https://mail.google.com/mail/?' + new URLSearchParams({ view: 'cm', to: email || '', su: subject, body: message })
   return (
     <Dialog title={'Apply for ' + job.role} close={close} busy={busy}>
@@ -324,18 +369,35 @@ export function SiteApply({
           </span>
         </div>
       )}
+      {isGmail && prepState === 'fallback' && error && (
+        <div className="site-apply-alert" role="alert">
+          <strong>Direct Gmail send unavailable</strong>
+          <p>{error} You can still generate your AI email below and click Open draft in Gmail.</p>
+        </div>
+      )}
       {showInlineForm && (
         <>
           <ResumeLibrary onSelect={(s, hasFile) => { setSlot(s); setSlotHasResume(hasFile) }} />
           <form className="modal-form" onSubmit={send}>
             {channel === 'gmail' ? (
               <>
-                <p>To {email}</p>
+                <div className="spread site-apply-mail-bar">
+                  <div>
+                    <strong>To {email}</strong>
+                    {draftModel && <span className="badge">{draftModel}</span>}
+                  </div>
+                  <button type="button" className="btn-compact" disabled={busy || drafting} onClick={() => void generateAiMail()}>
+                    {drafting ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+                    {drafting ? 'Writing with AI…' : 'Rewrite with AI'}
+                  </button>
+                </div>
+                {draftError && <p className="site-apply-alert" role="alert">{draftError}</p>}
                 <label>
                   <span>Subject</span>
                   <input
                     required
                     maxLength={180}
+                    disabled={drafting}
                     value={subject}
                     onChange={(e) => setSubject(e.target.value)}
                   />
@@ -344,8 +406,9 @@ export function SiteApply({
                   <span>Application email</span>
                   <textarea
                     required
-                    rows={7}
+                    rows={8}
                     maxLength={16000}
+                    disabled={drafting}
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
                   />
@@ -390,7 +453,7 @@ export function SiteApply({
               {channel === 'gmail' && (
                 <button
                   type="button"
-                  disabled={busy || !subject.trim() || !message.trim()}
+                  disabled={busy || drafting || !subject.trim() || !message.trim()}
                   onClick={async () => {
                     setBusy(true)
                     try {
@@ -410,29 +473,38 @@ export function SiteApply({
                   Save draft for later
                 </button>
               )}
-              <button type="submit" className="primary" disabled={busy || slotHasResume === false}>
-                {busy
-                  ? 'Submitting…'
-                  : channel === 'gmail'
-                    ? 'Authorize Gmail and send application'
-                    : 'Submit employer form'}
-              </button>
+              {(!isGmail || gmailReady) && (
+                <button type="submit" className="primary" disabled={busy || drafting || slotHasResume === false}>
+                  {busy
+                    ? 'Submitting…'
+                    : channel === 'gmail'
+                      ? 'Authorize Gmail and send application'
+                      : 'Submit employer form'}
+                </button>
+              )}
             </div>
           </form>
           {channel === 'gmail' && (
-            <div className="actions">
-              <a className="button" href={gmailDraftHref} target="_blank" rel="noreferrer"><ExternalLink />Open draft in Gmail</a>
+            <div className="site-apply-secondary">
+              <div className="actions compact">
+                <a className={'button' + (gmailReady ? '' : ' primary')} href={gmailDraftHref} target="_blank" rel="noreferrer"><ExternalLink />Open draft in Gmail</a>
+                {!gmailReady && (
+                  <button type="button" disabled={busy} onClick={() => void markAppliedOnSite()}>
+                    {busy ? <Loader2 className="spin" /> : <Check />}Mark as applied
+                  </button>
+                )}
+              </div>
               <small>Attach your PDF and send from Gmail. You can mark the job applied afterward.</small>
             </div>
           )}
         </>
       )}
-      {prepState === 'fallback' && (
+      {!isGmail && prepState === 'fallback' && (
         <div className="site-apply-fallback">
           {error ? (
             <div className="site-apply-alert" role="alert">
-              <strong>{channel === 'gmail' ? 'Direct Gmail send unavailable' : 'Direct form submission is not supported for this employer'}</strong>
-              <p>{error} {channel === 'gmail' ? 'Use the Gmail draft link below, or mark the job applied once sent.' : `Apply directly on ${job.company}'s page below, then mark it applied here.`}</p>
+              <strong>Direct form submission is not supported for this employer</strong>
+              <p>{error} Apply directly on {job.company}&apos;s page below, then mark it applied here.</p>
             </div>
           ) : (
             <p>
@@ -440,11 +512,7 @@ export function SiteApply({
             </p>
           )}
           <div className="actions">
-            {channel === 'gmail' && email ? (
-              <a className="button primary" href={gmailDraftHref} target="_blank" rel="noreferrer">
-                <ExternalLink />Open draft in Gmail
-              </a>
-            ) : externalUrl ? (
+            {externalUrl ? (
               <a className="button primary" href={externalUrl} target="_blank" rel="noreferrer">
                 <ExternalLink />Open employer application
               </a>
@@ -455,7 +523,7 @@ export function SiteApply({
           </div>
         </div>
       )}
-      {showInlineForm && error && <p className="site-apply-alert" role="alert">{error}</p>}
+      {showInlineForm && !(isGmail && prepState === 'fallback') && error && <p className="site-apply-alert" role="alert">{error}</p>}
       {showInlineForm && externalUrl && (
         <a className="button" href={externalUrl} target="_blank" rel="noreferrer">
           <ExternalLink />Open employer or source page

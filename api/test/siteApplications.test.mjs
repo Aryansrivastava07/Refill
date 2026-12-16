@@ -100,3 +100,55 @@ test('Gmail application records the provider receipt only after acceptance', asy
   assert.equal((await send()).status, 409);
   assert.equal(requests, 2);
 });
+
+test('generateOutreachDraftWithMeta falls back from Gemini to Groq/lightweight and then smart profile template', async () => {
+  const { generateOutreachDraftWithMeta } = await import('../dist/lib/queue.js');
+  const profile = {
+    fullName: 'Aryan Srivastava',
+    experienceLevel: 'MID',
+    yearsOfExperience: 3,
+    skills: ['TypeScript', 'React', 'Node.js', 'PostgreSQL'],
+    targetRoles: ['Full Stack Engineer'],
+    parsedJson: { projects: ['Built Referfill AI application pipeline'] },
+  };
+  const job = {
+    company: 'Acme Labs',
+    role: 'Full Stack Software Engineer',
+    skills: ['TypeScript', 'React', 'PostgreSQL'],
+    rawSourceText: 'Build high-throughput web apps in TypeScript and React.',
+  };
+
+  const groqUsed = await generateOutreachDraftWithMeta({
+    geminiKey: 'bad-key',
+    candidateName: 'Aryan Srivastava',
+    profile,
+    job,
+    deps: {
+      runGemini: async () => { throw new Error('Gemini quota reached'); },
+      runFallback: async () => ({
+        provider: 'groq',
+        modelUsed: 'llama-3.1-8b-instant (groq)',
+        data: {
+          coldEmailSubject: 'Full Stack Engineer — TypeScript & React (3+ yrs)',
+          coldEmailBody: 'Hi Acme Labs team,\n\nI built Referfill AI using TypeScript, React, and PostgreSQL...',
+          referralDmBody: 'Hi! Would love to connect about the Full Stack Software Engineer role at Acme Labs.',
+        },
+      }),
+    },
+  });
+  assert.equal(groqUsed.provider, 'groq');
+  assert.match(groqUsed.coldEmailSubject, /TypeScript/);
+
+  const profileFallback = await generateOutreachDraftWithMeta({
+    geminiKey: '',
+    candidateName: 'Aryan Srivastava',
+    profile,
+    job,
+    deps: {
+      runFallback: async () => { throw new Error('No fallback provider'); },
+    },
+  });
+  assert.equal(profileFallback.provider, 'profile');
+  assert.match(profileFallback.coldEmailBody, /TypeScript, React, PostgreSQL/);
+  assert.match(profileFallback.coldEmailBody, /Referfill AI/);
+});

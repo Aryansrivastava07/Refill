@@ -714,9 +714,8 @@ export function LiveLeads({
           <div className="lead-card-actions">
             <div className="lead-card-group">
               <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
-              {l.status === 'PICKED' && <span>{l.emailDispatch === 'pending' ? 'Awaiting confirmation' : j.recruiterEmail ? 'Ready to send' : 'Needs your input'}</span>}
-              {l.status === 'PICKED' && <button disabled={!!l.emailDispatch} onClick={() => setApplying(l)}>{l.emailDispatch ? 'Check submission status' : 'Review application'}</button>}
-              {l.status === 'APPLIED' && <label>Outcome<select value={l.outcome || ''} onChange={async e=>{
+              {l.status === 'PICKED' && <button type="button" className="btn-compact" disabled={!!l.emailDispatch} onClick={() => setApplying(l)}>{l.emailDispatch === 'sent' ? 'Mail sent' : l.emailDispatch ? 'Awaiting confirmation' : 'Review application'}</button>}
+              {l.status === 'APPLIED' && <label className="outcome-select"><span>Outcome</span><select value={l.outcome || ''} onChange={async e=>{
                 const outcome=e.target.value
                 try{await request('workspace/leads/'+j.id+'/outcome','PATCH',{outcome});replace?.({...l,outcome})}catch(err){showToast((err as Error).message,'error')}
               }}><option value="" disabled>Awaiting reply</option>{['Interview','Offer','Not selected'].map(o=><option key={o}>{o}</option>)}</select></label>}

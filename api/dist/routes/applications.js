@@ -6,6 +6,7 @@ import { prisma } from '../lib/prisma.js';
 import { fileSchema } from '../lib/uploads.js';
 import { greenhouseBoard, greenhouseFields } from '../lib/greenhouseApplication.js';
 import { inspectForm, leverFormUrl, withForm } from '../lib/portalApplication.js';
+import { generateOutreachDraftWithMeta, resolveKey } from '../lib/queue.js';
 import { handle, HttpError } from '../middleware/errorHandler.js';
 export const applications = Router();
 const limit = rateLimit({ windowMs: 60000, limit: 12, keyGenerator: (_req, res) => res.locals.user.id });
@@ -295,6 +296,39 @@ applications.put('/leads/:id/draft', json, handle(async (req, res) => {
     if (!result.count)
         throw new HttpError(409, 'This application has changed. Reload the job before editing.');
     res.sendStatus(204);
+}));
+applications.post('/leads/:id/draft-ai', limit, handle(async (req, res) => {
+    const userId = res.locals.user.id;
+    const jobLeadId = String(req.params.id);
+    const [item, user] = await Promise.all([
+        prisma.queueItem.findUnique({
+            where: { userId_jobLeadId: { userId, jobLeadId } },
+            include: { jobLead: true },
+        }),
+        prisma.user.findUniqueOrThrow({
+            where: { id: userId },
+            select: { name: true, geminiApiKeyEnc: true, profile: true },
+        }),
+    ]);
+    if (!item)
+        throw new HttpError(404, 'Job not found.');
+    const generated = await generateOutreachDraftWithMeta({
+        geminiKey: resolveKey(user.geminiApiKeyEnc),
+        candidateName: user.name,
+        profile: user.profile,
+        job: item.jobLead,
+    });
+    if (!item.emailDispatch && item.status !== 'APPLIED') {
+        await prisma.queueItem.updateMany({
+            where: { id: item.id, emailDispatch: null, status: { not: 'APPLIED' } },
+            data: {
+                coldEmailSubject: generated.coldEmailSubject,
+                coldEmailBody: generated.coldEmailBody,
+                referralDmBody: generated.referralDmBody,
+            },
+        });
+    }
+    res.json(generated);
 }));
 applications.post('/history/clear', handle(async (_req, res) => {
     await prisma.queueItem.updateMany({
