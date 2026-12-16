@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, ExternalLink, Loader2, Sparkles } from 'lucide-react'
+import { Check, ExternalLink, Loader2, Pencil, Sparkles, Trash2, Upload } from 'lucide-react'
 import { request } from './lib/api'
 import { Dialog } from './Dialog'
 import type { Lead } from './LiveLeads'
@@ -104,81 +104,100 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?
       setBusy(false)
     }
   }
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const hasSelected = files.some((r) => r.slot === slot)
   return (
-    <section className="panel modal-form">
-      <h3>Application resumes</h3>
-      <label>
-        <span>Resume to use</span>
-        <select
-          disabled={busy}
-          value={slot}
-          onChange={(e) => {
-            const n = Number(e.target.value)
-            setSlot(n)
-            onSelect?.(n, files.some((r) => r.slot === n))
-          }}
-        >
-          {[1, 2, 3, 4, 5].map((n) => (
-            <option key={n} value={n}>
-              {n === 1 ? 'Default' : 'Resume ' + n} · {files.find((r) => r.slot === n)?.name || 'Empty'}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        <span>{hasSelected ? 'Replace selected PDF' : 'Upload PDF'}</span>
+    <section className="stitch-subcard" aria-label="Application resumes">
+      <div className="stitch-resume-row">
+        <label className="stitch-resume-select-wrap">
+          <span className="stitch-subcard-label">Application resume</span>
+          <select
+            disabled={busy}
+            value={slot}
+            onChange={(e) => {
+              const n = Number(e.target.value)
+              setSlot(n)
+              onSelect?.(n, files.some((r) => r.slot === n))
+            }}
+          >
+            {[1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>
+                {n === 1 ? 'Default' : 'Resume ' + n} · {files.find((r) => r.slot === n)?.name || 'Empty'}
+              </option>
+            ))}
+          </select>
+        </label>
         <input
+          ref={fileInputRef}
           type="file"
           accept="application/pdf"
+          className="sr-only"
           disabled={busy}
           onChange={(e) => {
             void upload(e.target.files?.[0])
             e.target.value = ''
           }}
         />
-      </label>
-      {hasSelected && (
-        <div className="actions compact">
+        <div className="stitch-resume-actions">
           <button
             type="button"
+            className="stitch-icon-btn"
             disabled={busy}
-            onClick={async () => {
-              setBusy(true)
-              try {
-                await request('workspace/resumes/' + slot, 'DELETE')
-                await refresh(slot)
-              } catch (e) {
-                setError((e as Error).message)
-              } finally {
-                setBusy(false)
-              }
-            }}
+            title={hasSelected ? 'Replace selected PDF' : 'Upload PDF'}
+            aria-label={hasSelected ? 'Replace selected PDF' : 'Upload PDF'}
+            onClick={() => fileInputRef.current?.click()}
           >
-            Remove selected resume
+            <Upload size={15} />
           </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={async () => {
-              const name = window.prompt('Resume name', files.find((r) => r.slot === slot)?.name)?.trim()
-              if (!name) return
-              setBusy(true)
-              try {
-                await request('workspace/resumes/' + slot, 'PATCH', { name })
-                await refresh(slot)
-              } catch (e) {
-                setError((e as Error).message)
-              } finally {
-                setBusy(false)
-              }
-            }}
-          >
-            Rename resume
-          </button>
+          {hasSelected && (
+            <>
+              <button
+                type="button"
+                className="stitch-icon-btn"
+                disabled={busy}
+                title="Rename resume"
+                aria-label="Rename resume"
+                onClick={async () => {
+                  const name = window.prompt('Resume name', files.find((r) => r.slot === slot)?.name)?.trim()
+                  if (!name) return
+                  setBusy(true)
+                  try {
+                    await request('workspace/resumes/' + slot, 'PATCH', { name })
+                    await refresh(slot)
+                  } catch (e) {
+                    setError((e as Error).message)
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+              >
+                <Pencil size={15} />
+              </button>
+              <button
+                type="button"
+                className="stitch-icon-btn danger"
+                disabled={busy}
+                title="Remove selected resume"
+                aria-label="Remove selected resume"
+                onClick={async () => {
+                  setBusy(true)
+                  try {
+                    await request('workspace/resumes/' + slot, 'DELETE')
+                    await refresh(slot)
+                  } catch (e) {
+                    setError((e as Error).message)
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+              >
+                <Trash2 size={15} />
+              </button>
+            </>
+          )}
         </div>
-      )}
-      {busy && <p role="status">Updating resume…</p>}
+      </div>
+      {busy && <p className="stitch-inline-status" role="status">Updating resume…</p>}
       {error && <p role="alert" className="site-apply-alert">{error}</p>}
     </section>
   )
@@ -346,10 +365,12 @@ export function SiteApply({
   const gmailReady = isGmail && prepState === 'ready'
   const gmailDraftHref = 'https://mail.google.com/mail/?' + new URLSearchParams({ view: 'cm', to: email || '', su: subject, body: message })
   return (
-    <Dialog title={'Apply for ' + job.role} close={close} busy={busy}>
-      <p>
-        {job.company}{job.location ? ' · ' + job.location : ''}
-      </p>
+    <Dialog
+      title={'Apply for ' + job.role}
+      subtitle={job.company + (job.location ? ' · ' + job.location : '')}
+      close={close}
+      busy={busy}
+    >
       {email && board && (
         <label className="modal-channel-picker">
           <span>Apply through</span>
@@ -381,14 +402,14 @@ export function SiteApply({
           <form className="modal-form" onSubmit={send}>
             {channel === 'gmail' ? (
               <>
-                <div className="spread site-apply-mail-bar">
-                  <div>
-                    <strong>To {email}</strong>
-                    {draftModel && <span className="badge">{draftModel}</span>}
+                <div className="stitch-mail-bar">
+                  <div className="stitch-mail-to">
+                    <span className="stitch-to-chip">To: {email}</span>
+                    {draftModel && <span className="stitch-model-chip">{draftModel}</span>}
                   </div>
-                  <button type="button" className="btn-compact" disabled={busy || drafting} onClick={() => void generateAiMail()}>
+                  <button type="button" className="stitch-ai-btn" disabled={busy || drafting} onClick={() => void generateAiMail()}>
                     {drafting ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
-                    {drafting ? 'Writing with AI…' : 'Rewrite with AI'}
+                    {drafting ? 'Writing…' : 'Rewrite with AI'}
                   </button>
                 </div>
                 {draftError && <p className="site-apply-alert" role="alert">{draftError}</p>}
@@ -449,7 +470,7 @@ export function SiteApply({
                 Upload a PDF resume in Application resumes above before submitting.
               </p>
             )}
-            <div className="actions">
+            <div className="stitch-modal-footer">
               {channel === 'gmail' && (
                 <button
                   type="button"
@@ -470,7 +491,7 @@ export function SiteApply({
                     }
                   }}
                 >
-                  Save draft for later
+                  Save draft
                 </button>
               )}
               {(!isGmail || gmailReady) && (
@@ -478,19 +499,19 @@ export function SiteApply({
                   {busy
                     ? 'Submitting…'
                     : channel === 'gmail'
-                      ? 'Authorize Gmail and send application'
+                      ? 'Authorize Gmail & Send'
                       : 'Submit employer form'}
                 </button>
               )}
             </div>
           </form>
           {channel === 'gmail' && (
-            <div className="site-apply-secondary">
+            <div className="stitch-subcard site-apply-secondary">
               <div className="actions compact">
-                <a className={'button' + (gmailReady ? '' : ' primary')} href={gmailDraftHref} target="_blank" rel="noreferrer"><ExternalLink />Open draft in Gmail</a>
+                <a className={'button' + (gmailReady ? '' : ' primary')} href={gmailDraftHref} target="_blank" rel="noreferrer"><ExternalLink size={14} />Open draft in Gmail</a>
                 {!gmailReady && (
                   <button type="button" disabled={busy} onClick={() => void markAppliedOnSite()}>
-                    {busy ? <Loader2 className="spin" /> : <Check />}Mark as applied
+                    {busy ? <Loader2 size={14} className="spin" /> : <Check size={14} />}Mark as applied
                   </button>
                 )}
               </div>
@@ -500,26 +521,26 @@ export function SiteApply({
         </>
       )}
       {!isGmail && prepState === 'fallback' && (
-        <div className="site-apply-fallback">
+        <div className="stitch-subcard site-apply-fallback">
           {error ? (
             <div className="site-apply-alert" role="alert">
               <strong>Direct form submission is not supported for this employer</strong>
               <p>{error} Apply directly on {job.company}&apos;s page below, then mark it applied here.</p>
             </div>
           ) : (
-            <p>
+            <p className="stitch-muted-copy">
               {job.company} accepts applications on its own site. Open the employer page to submit, then mark it applied here.
             </p>
           )}
-          <div className="actions">
+          <div className="stitch-modal-footer">
+            <button type="button" disabled={busy} onClick={() => void markAppliedOnSite()}>
+              {busy ? <Loader2 size={14} className="spin" /> : <Check size={14} />}Mark as applied
+            </button>
             {externalUrl ? (
               <a className="button primary" href={externalUrl} target="_blank" rel="noreferrer">
-                <ExternalLink />Open employer application
+                <ExternalLink size={14} />Open Employer Page
               </a>
             ) : null}
-            <button type="button" disabled={busy} onClick={() => void markAppliedOnSite()}>
-              {busy ? <Loader2 className="spin" /> : <Check />}Mark as applied
-            </button>
           </div>
         </div>
       )}

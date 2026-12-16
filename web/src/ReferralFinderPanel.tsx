@@ -239,35 +239,37 @@ export function ReferralFinderPanel({
               <div className="referral-person-meta">
                 <div className="referral-person-title">
                   <strong>{c.name}</strong>
-                  <span className={'badge referral-cat referral-cat-' + c.category.toLowerCase()}>
+                  <span className="stitch-cat-pill">
                     {CATEGORY_LABELS[c.category]}
                   </span>
                   {c.verifiedProfileUrl && (
-                    <span className="badge referral-verified" title="Direct verified LinkedIn profile URL">
+                    <span className="stitch-verified-pill" title="Direct verified LinkedIn profile URL">
                       <UserCheck size={11} aria-hidden="true"/> LinkedIn
                     </span>
                   )}
                 </div>
                 <p className="referral-headline">{c.headline}</p>
-                <p className="referral-meta-row">
-                  {c.location && <span><MapPin size={12} aria-hidden="true"/> {c.location}</span>}
-                  <span>{c.matchReason}</span>
-                </p>
+                {(c.location || c.matchReason) && (
+                  <p className="referral-meta-row">
+                    {c.location && <span><MapPin size={12} aria-hidden="true"/> {c.location}</span>}
+                    <span>{c.matchReason}</span>
+                  </p>
+                )}
               </div>
-            </div>
-            <div className="referral-person-actions">
-              {c.linkedinUrl
-                ? <a className="button primary btn-compact" href={c.linkedinUrl} target="_blank" rel="noreferrer"><ExternalLink size={14}/>LinkedIn profile</a>
-                : <a className="button btn-compact" href={c.linkedinSearchUrl} target="_blank" rel="noreferrer"><Search size={14}/>Find on LinkedIn</a>}
-              {c.githubUrl && (
-                <a className="button btn-compact" href={c.githubUrl} target="_blank" rel="noreferrer"><ExternalLink size={14}/>GitHub</a>
-              )}
-              <button type="button" className="btn-compact" title="Copy personalized <=295 char LinkedIn connection note" onClick={() => void handleCopy(c.connectNote, 'Connect note')}>
-                <Clipboard size={14}/>Copy note
-              </button>
-              <button type="button" className="btn-compact" title="Copy personalized LinkedIn referral DM" onClick={() => void handleCopy(c.dmMessage, 'Referral DM')}>
-                <MessageSquareText size={14}/>Copy DM
-              </button>
+              <div className="referral-person-actions">
+                {c.linkedinUrl
+                  ? <a className="stitch-btn-outline stitch-btn-sm" href={c.linkedinUrl} target="_blank" rel="noreferrer"><ExternalLink size={13}/>LinkedIn Profile</a>
+                  : <a className="stitch-btn-outline stitch-btn-sm" href={c.linkedinSearchUrl} target="_blank" rel="noreferrer"><Search size={13}/>Find on LinkedIn</a>}
+                {c.githubUrl && (
+                  <a className="stitch-btn-outline stitch-btn-sm" href={c.githubUrl} target="_blank" rel="noreferrer"><ExternalLink size={13}/>GitHub</a>
+                )}
+                <button type="button" className="stitch-btn-primary pill-btn stitch-btn-sm" title="Copy personalized <=295 char LinkedIn connection note" onClick={() => void handleCopy(c.connectNote, 'Connect note')}>
+                  <Clipboard size={13}/>Copy Connect Note
+                </button>
+                <button type="button" className="stitch-btn-outline stitch-btn-sm" title="Copy personalized LinkedIn referral DM" onClick={() => void handleCopy(c.dmMessage, 'Referral DM')}>
+                  <MessageSquareText size={13}/>DM
+                </button>
+              </div>
             </div>
           </li>
         ))}

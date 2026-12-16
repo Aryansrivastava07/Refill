@@ -16,17 +16,24 @@
 .candidate-grid dl div { display: grid; grid-template-columns: 6rem minmax(0,1fr); gap: .6rem; }
 .workspace .candidate-grid dt { margin: 0; }
 .skill-list, .project-list { margin: 0; }
-.skill-list { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; padding: 0; }
-.skill-list li { display: inline-flex; align-items: center; gap: .3rem; max-width: 100%; background: var(--soft); color: var(--green); padding: .23rem .65rem; border-radius: 6px; font-size: .9rem; }
-.skill-list li.skill-matched { background: var(--accent); color: var(--green); border: 1.5px solid var(--green); font-weight: 650; }
-.skill-list li.skill-unmatched { background: var(--card); color: var(--sub); border: 1px solid var(--line); }
+.skill-list { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; }
+.skill-list li {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  background: var(--surface-sub); color: var(--sub); border: 1px solid var(--line);
+  padding: 3px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 500;
+}
+.skill-list li.skill-matched {
+  background: var(--emerald-bg); color: var(--emerald-fg); border: 1px solid var(--emerald-border); font-weight: 600;
+}
+.skill-list li.skill-unmatched { background: var(--surface); color: var(--sub); border: 1px solid var(--line); }
+.skill-list li.skill-more { background: var(--surface); color: var(--sub); font-variant-numeric: tabular-nums; }
 .skill-list li.skill-interactive { padding: 0; background: transparent; border: 0; }
 .skill-add-btn {
-  display: inline-flex; align-items: center; gap: .3rem; min-height: 0; padding: .23rem .65rem;
-  border-radius: 6px; font-size: .9rem; font-weight: 500;
-  background: var(--card); color: var(--sub); border: 1px dashed var(--line);
+  display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 3px 10px;
+  border-radius: 999px; font-size: 0.78rem; font-weight: 500;
+  background: var(--surface); color: var(--sub); border: 1px dashed var(--line);
 }
-.skill-add-btn:hover:not(:disabled) { border-style: solid; border-color: var(--green); background: var(--soft); color: var(--green); }
+.skill-add-btn:hover:not(:disabled) { border-style: solid; border-color: var(--emerald-accent); background: var(--emerald-bg); color: var(--emerald-fg); }
 .skill-legend { font-size: .82rem; font-weight: 600; color: var(--green); margin: 0 0 .55rem; }
 .skill-legend-hint { font-weight: 500; color: var(--sub); }
 .project-list { list-style: disc; padding-left: 1.15rem; }
@@ -58,8 +65,8 @@ dialog:has(.profile-edit-form) > .spread { border-bottom: 1px solid var(--line);
 .edit-links { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .profile-edit-form label { display: grid; align-content: start; gap: .4rem; font-weight: 600; }
 .profile-edit-form :is(input:not([type=checkbox]), textarea, select) {
-  width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 6px;
-  background: var(--bg); color: var(--ink); padding: .6rem .75rem; font: inherit; font-weight: 400;
+  width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg); color: var(--ink); padding: .6rem .8rem; font: inherit; font-weight: 400;
 }
 .profile-edit-form textarea { resize: vertical; }
 .profile-edit-form .edit-modes { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; align-content: start; }
