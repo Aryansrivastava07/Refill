@@ -162,10 +162,10 @@ export function App() {
     {!tab ? <Landing session={session}/> : tab === 'discover' ? <PublicJobs personal={session !== 'guest'}/> : tab.startsWith('account/') ? <Personal tab={tab.slice(8)}/> : <main className="workspace"><WorkspaceNav tab={tab} personal={false}/>
     <div className="workspace-title"><div><div className="eyebrow"><Sunrise size={16}/> Sample workspace</div><h1>{{ picked: 'Picked by you', queue: 'Morning queue', leads: 'Saved leads', applied: 'Applied jobs', profile: 'Profile & Resume', integrations: 'Integrations' }[tab]}</h1><p>{{ picked: 'Jobs you chose to apply for.', queue: queued.length + ' opportunities ready to review, ranked by fit.', leads: 'Explore your captured posts and curated board listings.', applied: 'Review roles you have marked as applied in the interactive demo.', profile: 'The candidate behind your matches and outreach drafts.', integrations: 'Explore capture tools and set your demo digest preferences.' }[tab]}</p></div>{tab === 'queue' && <button onClick={() => setModal('reset')}>Reset demo queue</button>}</div>
     {tab === 'profile' ? <Profile skills={demoSkills}/> : tab === 'integrations' ? <Integrations/> : <>{tab === 'leads' && <div className="filters">{(Object.keys(defaults) as (keyof typeof defaults)[]).map(key => <label key={key}>{key}<select value={filters[key]} onChange={e => setFilters({ ...filters, [key]: e.target.value })}><option value="">All</option>{filterOptions[key].map(op => <option key={op}>{op}</option>)}</select></label>)}</div>}
-    {listed.length > 0 ? <div className={tab === 'queue' ? 'swipe-deck' : 'personal-leads'}>{(tab === 'queue' ? listed.slice(0, 1) : listed).map(j => {
+    {listed.length > 0 ? <div className={tab === 'queue' ? 'swipe-deck' : 'personal-leads'}>{(tab === 'queue' ? listed.slice(0, 2) : listed).map((j, index) => {
       const s = status(j)
-      return <SwipeCard key={j.id} active={tab === 'queue'} remaining={listed.length}
-        onDecision={pick => setEntries(prev => ({ ...prev, [j.id]: { status: pick ? 'Picked' : 'Skipped' } }))}>
+      return <SwipeCard key={j.id} active={tab === 'queue'} behind={index > 0} remaining={listed.length}
+        onDecision={async (pick, exit) => { await exit; setEntries(prev => ({ ...prev, [j.id]: { status: pick ? 'Picked' : 'Skipped' } })) }}>
         <div className="lead-card-head">
           <Company job={j}/>
           <div className="lead-card-title">
@@ -195,7 +195,7 @@ export function App() {
       </SwipeCard>
     })}</div> : <div className="panel empty"><Inbox/><h2>{tab === 'leads' ? 'No matching leads' : tab === 'applied' ? 'No applied jobs yet' : 'Your queue is clear'}</h2>{tab === 'leads' ? <button onClick={() => setFilters(defaults)}>Clear filters</button> : <a href="#queue" className="button" onClick={() => setFilters(defaults)}>{tab === 'applied' ? 'Review morning queue' : 'Review saved leads'}</a>}</div>}</>}</main>}
     {current && <Dialog title={current.role + ' · ' + current.company} close={() => setDetailId('')}><div className="lead-detail-modal"><JobDetail key={current.id} job={current} status={status(current)} change={change} candidateSkills={demoSkills} onAddSkill={addDemoSkill} notify={msg => showToast(msg, 'info')}/></div></Dialog>}
-    <footer><Brand/><a className="textlink" href="#discover">Browse open roles</a><a className="textlink" href="/privacy.html">Privacy policy</a><span>Social-to-application workspace</span></footer>
+    <footer><Brand/><a className="textlink" href="/privacy.html">Privacy policy</a><a className="textlink" href="#discover">Browse open roles</a><a className="textlink" href="/privacy.html">Privacy policy</a><span>Social-to-application workspace</span></footer>
     <ToastHost/>
     {modal === 'reset' && <Dialog title="Reset the demo queue?" close={() => setModal(null)}><p>Return all six sample leads to the morning queue and clear their application statuses.</p><div className="actions"><button onClick={() => setModal(null)}>Cancel</button><button className="primary" onClick={() => { setEntries({}); setDetailId(''); setModal(null); showToast('Sample queue restored.', 'success') }}>Restore sample queue</button></div></Dialog>}
   </>

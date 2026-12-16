@@ -4,8 +4,8 @@
   "description": "Turn saved hiring Reels and ATS boards into a 60-second morning application queue.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f8f9f6",
-  "theme_color": "#254d39",
+  "background_color": "#f9f9f9",
+  "theme_color": "#434343",
   "icons": [
     {
       "src": "/favicon.svg",

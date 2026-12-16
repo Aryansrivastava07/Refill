@@ -584,15 +584,17 @@ export function LiveLeads({
   const detailLead = detailId ? rows.find(l => l.jobLead.id === detailId) || leads.find(l => l.jobLead.id === detailId) || null : null
   const hasFilters = countActiveFilters(filters) > 0
 
-  async function change(id: string, status: string) {
+  async function change(id: string, status: string, exit?: Promise<void>) {
     setBusy(id)
     try {
       await request('workspace/leads/' + id, 'PATCH', { status })
+      await exit
       update(id, status)
       if (status === 'PICKED') setApplying(leads.find(l => l.jobLead.id === id) || null)
       else showToast('Lead status updated.', 'success')
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Update failed.', 'error')
+      if (exit) throw e
     } finally {
       setBusy('')
     }
@@ -658,7 +660,7 @@ export function LiveLeads({
       {hasFilters ? <button type="button" onClick={() => setFilters(emptyJobFilters)}>Clear filters</button> : applied && <a href="#account/queue" className="button">Review Morning queue</a>}
     </div>}
     {rows.length > 0 && <div className={queue ? "swipe-deck" : "personal-leads"}>
-      {(queue ? rows.slice(0, 1) : rows).map(l => {
+      {(queue ? rows.slice(0, 2) : rows).map((l, index) => {
         const j = l.jobLead
         const isExpired = expired(l)
         const matchedSet = matchedSkillSet(candidateSkills, l.matchReason)
@@ -676,7 +678,7 @@ export function LiveLeads({
         const cardApplyUrl = realApplyUrl(j, isExpired)
         const forwarded = isForwardedLead(j)
         const hasSharedPostLink = Boolean(j.sourceUrl) && (forwarded || isSocialPostHref(j.sourceUrl))
-        return <SwipeCard key={j.id} active={queue} busy={!!busy} remaining={rows.length} onDecision={pick => change(j.id, pick ? 'PICKED' : 'SKIPPED')}>
+        return <SwipeCard key={j.id} active={queue} behind={index > 0} busy={!!busy} remaining={rows.length} onDecision={(pick, exit) => change(j.id, pick ? 'PICKED' : 'SKIPPED', exit)}>
           <div className="lead-card-head">
             <CompanyMonogram company={j.company}/>
             <div className="lead-card-title">

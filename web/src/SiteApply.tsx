@@ -20,7 +20,8 @@ type GoogleWindow = Window & {
           client_id: string
           scope: string
           callback: (value: TokenResult) => void
-          error_callback: () => void
+          prompt: string
+          error_callback: (error: {type?:string}) => void
         }) => { requestAccessToken: () => void }
       }
     }
@@ -33,8 +34,14 @@ export function loadGoogle() {
   return (loadingGoogle ??= new Promise<void>((resolve, reject) => {
     const script = document.createElement('script')
     script.src = 'https://accounts.google.com/gsi/client'
-    script.onload = () => resolve()
+    const timer = window.setTimeout(() => {
+      loadingGoogle = undefined
+      script.remove()
+      reject(Error('Google sign-in timed out. Check whether your browser blocks accounts.google.com, then reopen this application.'))
+    }, 15000)
+    script.onload = () => { window.clearTimeout(timer); resolve() }
     script.onerror = () => {
+      window.clearTimeout(timer)
       loadingGoogle = undefined
       script.remove()
       reject(Error('Google sign-in could not load.'))
@@ -51,9 +58,10 @@ function gmailToken() {
       .initTokenClient({
         client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID,
         scope: 'https://www.googleapis.com/auth/gmail.send',
+        prompt: 'select_account',
         callback: (r) =>
-          r.access_token ? resolve(r.access_token) : reject(Error('Google did not authorize sending.')),
-        error_callback: () => reject(Error('Google authorization was closed or blocked.')),
+          r.access_token ? resolve(r.access_token) : reject(Error('Google did not authorize sending (' + (r.error || 'unknown error') + '). Check the selected account and this OAuth project?s audience.')),
+        error_callback: (e) => reject(Error(e.type === 'popup_failed_to_open' ? 'Your browser blocked the Google popup. Allow popups for Refill, then try again.' : 'Google authorization did not finish. Close the account window and try again.')),
       })
       .requestAccessToken()
   })
@@ -342,6 +350,7 @@ export function SiteApply({
                 Save draft for later
               </button>
             )}
+            {channel === 'gmail' && !ready && <p role="status">{error || 'Loading Google authorization?'}</p>}
             <button className="primary" disabled={busy || !ready}>
               {busy
                 ? 'Submitting…'
@@ -350,6 +359,10 @@ export function SiteApply({
                   : 'Submit employer form'}
             </button>
           </form>
+          {channel === 'gmail' && <div className="actions">
+            <a className="button" href={'https://mail.google.com/mail/?' + new URLSearchParams({view:'cm',to:email || '',su:subject,body:message})}>Open draft in Gmail</a>
+            <small>Attach your PDF and send from Gmail. You can mark the job applied afterward.</small>
+          </div>}
         </>
       )}
       {!email && !board && (
