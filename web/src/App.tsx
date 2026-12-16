@@ -1,7 +1,9 @@
 import { JobFacts, MatchDetails, normalizeSkillKey } from './JobFacts'
 import { PublicJobs } from './LiveLeads'
 import { useEffect, useMemo, useState } from 'react'
-import { Aperture, Check, CheckCheck, CircleCheck, Clipboard, Clock3, ExternalLink, FileText, Inbox, Instagram, Layers3, Mail, MapPin, Moon, PanelTop, Send, SlidersHorizontal, Sun, Sunrise } from 'lucide-react'
+import { MotionConfig } from 'motion/react'
+import { Aperture, Check, CheckCheck, CircleCheck, Clipboard, Clock3, ExternalLink, FileText, Inbox, Layers3, Mail, MapPin, Moon, PanelTop, Send, Sun, Sunrise } from 'lucide-react'
+import { LandingPage } from './LandingPage'
 import { SwipeCard } from './SwipeCard'
 import { drafts, jobs as baseDemoJobs, profile, readEntries, statusOf, type Job, type Status } from './demo'
 import { rank } from '../../api/src/lib/matching'
@@ -34,21 +36,6 @@ function Company({ job }: { job: Job }) {
   return <span aria-hidden="true" className={'company c-' + job.id}>{job.company.slice(0, 1)}</span>
 }
 type Session = 'unknown' | 'guest' | 'member'
-function Landing({ session }: { session: Session }) {
-  return <main className="landing">
-    <section className="hero"><div className="pitch"><div className="eyebrow"><Sunrise size={17}/> Morning application workspace</div>
-      <h1>Save the lead.<br/><em>Make your move.</em></h1>
-      <p>Turn saved hiring Reels and ATS boards into a 60-second morning application queue, with a tailored draft for every role.</p>
-      <div className="actions"><a className="button primary" href="#queue"><PanelTop/>Try Interactive Demo</a><a className="button" href="#account/queue">{session === 'member' ? 'Open dashboard' : session === 'guest' ? 'Sign In / Create Account' : 'Open workspace'}</a></div><small>No sign-up or API key needed for the demo.</small></div>
-      <div className="poster"><div className="poster-top"><Sunrise/> Morning edition <span>09:00 IST</span></div><div className="sun-art" aria-hidden="true"><div/></div><div className="sheet"><div className="spread"><h2>Morning queue</h2><span className="badge">6 leads</span></div>{baseDemoJobs.slice(0, 3).map(job => <div className="preview-row" key={job.id}><Company job={job}/><div><strong>{job.role}</strong><small>{job.company} · {job.source}</small></div><b>{job.score}%</b></div>)}</div><div className="poster-foot">Sample workspace <span>Refill / Daily</span></div></div>
-    </section>
-    <section className="pipeline" aria-label="How Refill works">{[
-      { icon: Instagram, title: 'Capture a hiring post', text: 'Keep the role, company and apply link from a saved Reel together.' },
-      { icon: SlidersHorizontal, title: 'Review your matches', text: 'See how each opportunity fits your skills and work preferences.' },
-      { icon: Send, title: 'Send your next application', text: 'Review a personal pitch, copy a referral or open the company portal.' },
-    ].map(({ icon: Icon, title, text }) => <article key={title}><Icon/><h3>{title}</h3><p>{text}</p></article>)}</section>
-  </main>
-}
 function JobDetail({ job, status, change, notify, candidateSkills, onAddSkill }: {
   job: Job
   status: Status
@@ -158,8 +145,8 @@ export function App() {
     setEntries(prev => ({ ...prev, [current.id]: next === 'Snoozed' ? { status: next, until: Date.now() + 86400000 } : { status: next } }))
     showToast(current.role + ' · ' + next, 'success')
   }
-  return <><header><div className="bar"><Brand/><div className="actions">{tab && tab !== 'discover' && !tab.startsWith('account/') && <span className="badge guest">Guest demo</span>}<button className="icon" aria-label={dark ? 'Use light theme' : 'Use dark theme'} onClick={() => setDark(!dark)}>{dark ? <Sun/> : <Moon/>}</button>{!tab && <><a className="textlink" href="#discover">Open roles</a><a className="button" href="#account/queue">{session === 'member' ? 'Dashboard' : session === 'guest' ? 'Sign in' : 'Workspace'}</a></>}</div></div></header>
-    {!tab ? <Landing session={session}/> : tab === 'discover' ? <PublicJobs personal={session !== 'guest'}/> : tab.startsWith('account/') ? <Personal tab={tab.slice(8)}/> : <main className="workspace"><WorkspaceNav tab={tab} personal={false}/>
+  return <MotionConfig reducedMotion="user"><header className="site-header"><div className="bar"><Brand/><div className="actions">{tab && tab !== 'discover' && !tab.startsWith('account/') && <span className="badge guest">Guest demo</span>}<button className="icon" aria-label={dark ? 'Use light theme' : 'Use dark theme'} onClick={() => setDark(!dark)}>{dark ? <Sun size={18}/> : <Moon size={18}/>}</button>{!tab && <><a className="textlink" href="#discover">Open roles</a><a className="button primary btn-compact pill-btn" href="#account/queue">{session === 'member' ? 'Dashboard' : session === 'guest' ? 'Sign in' : 'Workspace'}</a></>}</div></div></header>
+    {!tab ? <LandingPage session={session}/> : tab === 'discover' ? <PublicJobs personal={session !== 'guest'}/> : tab.startsWith('account/') ? <Personal tab={tab.slice(8)}/> : <main className="workspace"><WorkspaceNav tab={tab} personal={false}/>
     <div className="workspace-title"><div><div className="eyebrow"><Sunrise size={16}/> Sample workspace</div><h1>{{ picked: 'Picked by you', queue: 'Morning queue', leads: 'Saved leads', applied: 'Applied jobs', profile: 'Profile & Resume', integrations: 'Integrations' }[tab]}</h1><p>{{ picked: 'Jobs you chose to apply for.', queue: queued.length + ' opportunities ready to review, ranked by fit.', leads: 'Explore your captured posts and curated board listings.', applied: 'Review roles you have marked as applied in the interactive demo.', profile: 'The candidate behind your matches and outreach drafts.', integrations: 'Explore capture tools and set your demo digest preferences.' }[tab]}</p></div>{tab === 'queue' && <button onClick={() => setModal('reset')}>Reset demo queue</button>}</div>
     {tab === 'profile' ? <Profile skills={demoSkills}/> : tab === 'integrations' ? <Integrations/> : <>{tab === 'leads' && <div className="filters">{(Object.keys(defaults) as (keyof typeof defaults)[]).map(key => <label key={key}>{key}<select value={filters[key]} onChange={e => setFilters({ ...filters, [key]: e.target.value })}><option value="">All</option>{filterOptions[key].map(op => <option key={op}>{op}</option>)}</select></label>)}</div>}
     {listed.length > 0 ? <div className={tab === 'queue' ? 'swipe-deck' : 'personal-leads'}>{(tab === 'queue' ? listed.slice(0, 2) : listed).map((j, index) => {
@@ -195,8 +182,8 @@ export function App() {
       </SwipeCard>
     })}</div> : <div className="panel empty"><Inbox/><h2>{tab === 'leads' ? 'No matching leads' : tab === 'applied' ? 'No applied jobs yet' : 'Your queue is clear'}</h2>{tab === 'leads' ? <button onClick={() => setFilters(defaults)}>Clear filters</button> : <a href="#queue" className="button" onClick={() => setFilters(defaults)}>{tab === 'applied' ? 'Review morning queue' : 'Review saved leads'}</a>}</div>}</>}</main>}
     {current && <Dialog title={current.role + ' · ' + current.company} close={() => setDetailId('')}><div className="lead-detail-modal"><JobDetail key={current.id} job={current} status={status(current)} change={change} candidateSkills={demoSkills} onAddSkill={addDemoSkill} notify={msg => showToast(msg, 'info')}/></div></Dialog>}
-    <footer><Brand/><a className="textlink" href="/privacy.html">Privacy policy</a><a className="textlink" href="#discover">Browse open roles</a><a className="textlink" href="/privacy.html">Privacy policy</a><span>Social-to-application workspace</span></footer>
+    <footer><Brand/><div className="footer-links"><a className="textlink" href="#discover">Browse open roles</a><a className="textlink" href="/privacy.html">Privacy policy</a></div><span>Social-to-application workspace</span></footer>
     <ToastHost/>
     {modal === 'reset' && <Dialog title="Reset the demo queue?" close={() => setModal(null)}><p>Return all six sample leads to the morning queue and clear their application statuses.</p><div className="actions"><button onClick={() => setModal(null)}>Cancel</button><button className="primary" onClick={() => { setEntries({}); setDetailId(''); setModal(null); showToast('Sample queue restored.', 'success') }}>Restore sample queue</button></div></Dialog>}
-  </>
+  </MotionConfig>
 }

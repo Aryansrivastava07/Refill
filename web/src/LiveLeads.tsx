@@ -1,5 +1,6 @@
 import { SiteApply, BatchApplications, ReferralEmail } from './SiteApply'
 import { useEffect, useState, type FormEvent } from 'react'
+import { motion } from 'motion/react'
 import { BookmarkPlus, Check, Clipboard, Clock3, ExternalLink, Globe, Inbox, Loader2, Mail, MapPin, MessageSquareText, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react'
 import { SwipeCard } from './SwipeCard'
 import { CvBuilder } from './CvBuilder'
@@ -331,7 +332,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
     )}
 
     <div className="personal-leads">
-      {filtered.map(j => {
+      {filtered.map((j, idx) => {
         const searchItem = 'relevanceScore' in j ? j : null
         const savedScore = savedIds[j.id]
         const metaParts = [
@@ -340,7 +341,13 @@ export function PublicJobs({ personal }: { personal: boolean }) {
           j.experienceText || '',
           j.compensation || '',
         ].filter(Boolean)
-        return <article key={j.id} className="panel listing-card">
+        return <motion.article
+          key={j.id}
+          className="panel listing-card"
+          initial={idx < 12 ? { opacity: 0, y: 12 } : false}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: idx < 12 ? idx * 0.025 : 0, ease: [0.22, 1, 0.36, 1] }}
+        >
           <div className="lead-card-head">
             <CompanyMonogram company={j.company}/>
             <div className="lead-card-title">
@@ -365,7 +372,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
             </div>
             {j.applyUrl && <a className="button primary btn-compact" href={j.applyUrl} target="_blank" rel="noreferrer"><ExternalLink/>Apply</a>}
           </div>
-        </article>
+        </motion.article>
       })}
     </div>
 

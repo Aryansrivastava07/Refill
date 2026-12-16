@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Search, X } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import { Check, ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react'
 import { normalizeSkillKey } from './JobFacts'
 
 export type FilterableJob = {
@@ -212,6 +213,7 @@ export function JobFiltersBar({
 }) {
   const roleListId = useId()
   const [skillsOpen, setSkillsOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [skillQuery, setSkillQuery] = useState('')
   const popRef = useRef<HTMLDivElement>(null)
 
@@ -287,6 +289,11 @@ export function JobFiltersBar({
   )
 
   const activeCount = countActiveFilters(filters)
+  const secondaryCount =
+    (filters.ctc ? 1 : 0) +
+    (filters.workMode ? 1 : 0) +
+    (filters.source ? 1 : 0) +
+    (filters.status ? 1 : 0)
 
   function toggleSkill(label: string) {
     const targetKey = normalizeSkillKey(label)
@@ -299,14 +306,14 @@ export function JobFiltersBar({
 
   return <section className="filters-wrap" aria-label="Filter jobs">
     <div className="filters-bar">
-      <div className="filters">
-        <label>Role
+      <div className="filters filters-primary">
+        <label>Role or company
           <input
             type="search"
             list={roleListId}
             value={filters.role}
             onChange={e => onChange({ ...filters, role: e.target.value })}
-            placeholder="e.g. React, SDE-1, Backend"
+            placeholder="Search role, company, keyword…"
           />
           <datalist id={roleListId}>
             {roleSuggestions.map(r => <option key={r} value={r}/>)}
@@ -367,44 +374,70 @@ export function JobFiltersBar({
             )}
           </div>
         </div>
-
-        <label>CTC / Salary
-          <select value={filters.ctc} onChange={e => onChange({ ...filters, ctc: e.target.value })}>
-            <option value="">Any CTC</option>
-            {ctcOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-          </select>
-        </label>
-
-        <label>Work mode
-          <select value={filters.workMode} onChange={e => onChange({ ...filters, workMode: e.target.value })}>
-            <option value="">All modes</option>
-            {workModeOptions.map(m => <option key={m} value={m}>{formatLabel(m)}</option>)}
-          </select>
-        </label>
-
-        <label>Source
-          <select value={filters.source} onChange={e => onChange({ ...filters, source: e.target.value })}>
-            <option value="">All sources</option>
-            {sourceOptions.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </label>
-
-        {showStatus && statusOptions.length > 0 && (
-          <label>Status
-            <select value={filters.status} onChange={e => onChange({ ...filters, status: e.target.value })}>
-              <option value="">All statuses</option>
-              {statusOptions.map(s => <option key={s} value={s}>{formatLabel(s)}</option>)}
-            </select>
-          </label>
-        )}
       </div>
 
-      {activeCount > 0 && (
-        <button type="button" className="btn-compact" onClick={() => { onChange(emptyJobFilters); setSkillQuery('') }}>
-          Reset ({activeCount})
+      <div className="filters-controls">
+        <button
+          type="button"
+          className={'btn-compact filter-toggle-btn' + (moreOpen || secondaryCount > 0 ? ' has-active' : '')}
+          aria-expanded={moreOpen}
+          onClick={() => setMoreOpen(v => !v)}
+        >
+          <SlidersHorizontal size={14} />
+          <span>{secondaryCount > 0 ? `More (${secondaryCount})` : 'More'}</span>
         </button>
-      )}
+
+        {activeCount > 0 && (
+          <button type="button" className="btn-compact" onClick={() => { onChange(emptyJobFilters); setSkillQuery('') }}>
+            Reset ({activeCount})
+          </button>
+        )}
+      </div>
     </div>
+
+    <AnimatePresence initial={false}>
+      {moreOpen && (
+        <motion.div
+          className="filters-secondary"
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: 'auto' }}
+          exit={{ opacity: 0, height: 0 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <div className="filters">
+            <label>CTC / Salary
+              <select value={filters.ctc} onChange={e => onChange({ ...filters, ctc: e.target.value })}>
+                <option value="">Any CTC</option>
+                {ctcOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            </label>
+
+            <label>Work mode
+              <select value={filters.workMode} onChange={e => onChange({ ...filters, workMode: e.target.value })}>
+                <option value="">All modes</option>
+                {workModeOptions.map(m => <option key={m} value={m}>{formatLabel(m)}</option>)}
+              </select>
+            </label>
+
+            <label>Source
+              <select value={filters.source} onChange={e => onChange({ ...filters, source: e.target.value })}>
+                <option value="">All sources</option>
+                {sourceOptions.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </label>
+
+            {showStatus && statusOptions.length > 0 && (
+              <label>Status
+                <select value={filters.status} onChange={e => onChange({ ...filters, status: e.target.value })}>
+                  <option value="">All statuses</option>
+                  {statusOptions.map(s => <option key={s} value={s}>{formatLabel(s)}</option>)}
+                </select>
+              </label>
+            )}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
 
     {(filters.skills.length > 0 || activeCount > 0) && (
       <div className="filter-meta-row">
