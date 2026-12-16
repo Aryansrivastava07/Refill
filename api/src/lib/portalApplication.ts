@@ -19,7 +19,11 @@ export async function withForm<T>(url: string, action: (page: Page) => Promise<T
   if (active >= 2) throw new HttpError(429, 'Application forms are busy. Try again shortly.');
   active++;
   try {
-    const browser = await chromium.launch({ headless: true, chromiumSandbox: true });
+    const browser = await chromium
+      .launch({ headless: true, chromiumSandbox: true })
+      .catch(() => {
+        throw new HttpError(422, 'Inline employer form is unavailable on this server. Open the employer link to apply.');
+      });
     try {
       const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
       const origin = new URL(url).origin;

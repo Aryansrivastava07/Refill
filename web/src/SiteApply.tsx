@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Check, ExternalLink, Loader2 } from 'lucide-react'
 import { request } from './lib/api'
 import { Dialog } from './Dialog'
 import type { Lead } from './LiveLeads'
@@ -67,16 +68,21 @@ function gmailToken() {
   })
 }
 
-export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number) => void }) {
+export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?: boolean) => void }) {
   const [files, setFiles] = useState<Resume[]>([])
   const [slot, setSlot] = useState(1)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  async function refresh() {
-    setFiles(await request<Resume[]>('workspace/resumes'))
+  const onSelectRef = useRef(onSelect)
+  onSelectRef.current = onSelect
+  async function refresh(activeSlot = slot) {
+    const next = await request<Resume[]>('workspace/resumes')
+    setFiles(next)
+    onSelectRef.current?.(activeSlot, next.some((r) => r.slot === activeSlot))
+    return next
   }
   useEffect(() => {
-    void refresh().catch((e) => setError(e.message))
+    void refresh(1).catch((e) => setError(e.message))
   }, [])
   async function upload(file?: File) {
     if (!file) return
@@ -91,26 +97,26 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number) => void 
         reader.readAsDataURL(file)
       })
       await request('workspace/resumes/' + slot, 'PUT', { name: file.name, base64 })
-      await refresh()
-      onSelect?.(slot)
+      await refresh(slot)
     } catch (e) {
       setError((e as Error).message)
     } finally {
       setBusy(false)
     }
   }
+  const hasSelected = files.some((r) => r.slot === slot)
   return (
     <section className="panel modal-form">
       <h3>Application resumes</h3>
       <label>
-        Resume to use
+        <span>Resume to use</span>
         <select
           disabled={busy}
           value={slot}
           onChange={(e) => {
             const n = Number(e.target.value)
             setSlot(n)
-            onSelect?.(n)
+            onSelect?.(n, files.some((r) => r.slot === n))
           }}
         >
           {[1, 2, 3, 4, 5].map((n) => (
@@ -121,7 +127,7 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number) => void 
         </select>
       </label>
       <label>
-        {files.some((r) => r.slot === slot) ? 'Replace selected PDF' : 'Upload PDF'}
+        <span>{hasSelected ? 'Replace selected PDF' : 'Upload PDF'}</span>
         <input
           type="file"
           accept="application/pdf"
@@ -132,48 +138,48 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number) => void 
           }}
         />
       </label>
-      {files.some((r) => r.slot === slot) && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true)
-            try {
-              await request('workspace/resumes/' + slot, 'DELETE')
-              await refresh()
-            } catch (e) {
-              setError((e as Error).message)
-            } finally {
-              setBusy(false)
-            }
-          }}
-        >
-          Remove selected resume
-        </button>
-      )}
-      {files.some((r) => r.slot === slot) && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={async () => {
-            const name = window.prompt('Resume name', files.find((r) => r.slot === slot)?.name)?.trim()
-            if (!name) return
-            setBusy(true)
-            try {
-              await request('workspace/resumes/' + slot, 'PATCH', { name })
-              await refresh()
-            } catch (e) {
-              setError((e as Error).message)
-            } finally {
-              setBusy(false)
-            }
-          }}
-        >
-          Rename resume
-        </button>
+      {hasSelected && (
+        <div className="actions compact">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              try {
+                await request('workspace/resumes/' + slot, 'DELETE')
+                await refresh(slot)
+              } catch (e) {
+                setError((e as Error).message)
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            Remove selected resume
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              const name = window.prompt('Resume name', files.find((r) => r.slot === slot)?.name)?.trim()
+              if (!name) return
+              setBusy(true)
+              try {
+                await request('workspace/resumes/' + slot, 'PATCH', { name })
+                await refresh(slot)
+              } catch (e) {
+                setError((e as Error).message)
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            Rename resume
+          </button>
+        </div>
       )}
       {busy && <p role="status">Updating resume…</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" className="site-apply-alert">{error}</p>}
     </section>
   )
 }
@@ -182,20 +188,23 @@ export function SiteApply({
   lead,
   close,
   done,
+  markApplied,
   saveDraft,
 }: {
   lead: Lead
   close: () => void
   done: () => void
+  markApplied?: () => void
   saveDraft: (subject: string, message: string) => void
 }) {
   const job = lead.jobLead
   const email = job.recruiterEmail
-  const board = /^https:\/\/(?:jobs(?:\.eu)?\.lever\.co|(?:job-boards|boards)\.greenhouse\.io)\//i.test(
+  const board = /^https:\/\/(?:jobs(?:\.eu)?\.lever\.co|(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io)\//i.test(
     job.applyUrl,
   )
-  const [channel, setChannel] = useState(email ? 'gmail' : 'board')
+  const [channel, setChannel] = useState<'gmail' | 'board'>(email ? 'gmail' : 'board')
   const [slot, setSlot] = useState(1)
+  const [slotHasResume, setSlotHasResume] = useState<boolean | undefined>(undefined)
   const [subject, setSubject] = useState(lead.coldEmailSubject || 'Application for ' + job.role)
   const [message, setMessage] = useState(
     lead.coldEmailBody ||
@@ -207,14 +216,24 @@ export function SiteApply({
   )
   const [fields, setFields] = useState<Field[]>([])
   const [answers, setAnswers] = useState<Record<string, string>>({})
-  const [ready, setReady] = useState(false)
+  const [prepState, setPrepState] = useState<'checking' | 'ready' | 'fallback'>(() =>
+    email || board ? 'checking' : 'fallback',
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const path = 'workspace/leads/' + job.id
   useEffect(() => {
     let current = true
-    setReady(false)
     setError('')
+    if (!email && !board) {
+      setPrepState('fallback')
+      return
+    }
+    if (channel === 'board' && !board) {
+      setPrepState('fallback')
+      return
+    }
+    setPrepState('checking')
     async function prepare() {
       if (channel === 'gmail') {
         if (!import.meta.env.VITE_GOOGLE_CLIENT_ID)
@@ -229,18 +248,26 @@ export function SiteApply({
           setFields(result.fields)
           setAnswers(result.defaults)
         }
-      } else return
-      if (current) setReady(true)
+      }
+      if (current) setPrepState('ready')
     }
     void prepare().catch((e) => {
-      if (current) setError(e.message)
+      if (current) {
+        setError((e as Error).message)
+        setPrepState('fallback')
+      }
     })
     return () => {
       current = false
     }
-  }, [channel, path, board])
+  }, [channel, path, board, email])
   async function send(e: FormEvent) {
     e.preventDefault()
+    if (prepState !== 'ready' || busy) return
+    if (slotHasResume === false) {
+      setError('Upload or select a saved PDF resume in Application resumes first.')
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -256,29 +283,56 @@ export function SiteApply({
       setBusy(false)
     }
   }
+  async function markAppliedOnSite() {
+    setBusy(true)
+    setError('')
+    try {
+      await request(path, 'PATCH', { status: 'APPLIED' })
+      if (markApplied) markApplied()
+      else done()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const externalUrl = job.applyUrl || job.sourceUrl || ''
+  const showInlineForm = (channel === 'gmail' && Boolean(email) && prepState === 'ready') ||
+    (channel === 'board' && board && prepState === 'ready')
+  const gmailDraftHref = 'https://mail.google.com/mail/?' + new URLSearchParams({ view: 'cm', to: email || '', su: subject, body: message })
   return (
     <Dialog title={'Apply for ' + job.role} close={close} busy={busy}>
       <p>
-        {job.company} · {job.location}
+        {job.company}{job.location ? ' · ' + job.location : ''}
       </p>
       {email && board && (
-        <label>
-          Apply through
-          <select disabled={busy} value={channel} onChange={(e) => setChannel(e.target.value)}>
+        <label className="modal-channel-picker">
+          <span>Apply through</span>
+          <select disabled={busy} value={channel} onChange={(e) => setChannel(e.target.value as 'gmail' | 'board')}>
             <option value="gmail">Recruiter email</option>
             <option value="board">Employer form</option>
           </select>
         </label>
       )}
-      {(email || board) && (
+      {(email || board) && prepState === 'checking' && (
+        <div className="loader-banner" role="status">
+          <Loader2 size={16} className="spin" />
+          <span>
+            {channel === 'gmail'
+              ? 'Loading Google authorization…'
+              : 'Checking whether inline employer form is available…'}
+          </span>
+        </div>
+      )}
+      {showInlineForm && (
         <>
-          <ResumeLibrary onSelect={setSlot} />
+          <ResumeLibrary onSelect={(s, hasFile) => { setSlot(s); setSlotHasResume(hasFile) }} />
           <form className="modal-form" onSubmit={send}>
             {channel === 'gmail' ? (
               <>
                 <p>To {email}</p>
                 <label>
-                  Subject
+                  <span>Subject</span>
                   <input
                     required
                     maxLength={180}
@@ -287,7 +341,7 @@ export function SiteApply({
                   />
                 </label>
                 <label>
-                  Application email
+                  <span>Application email</span>
                   <textarea
                     required
                     rows={7}
@@ -302,7 +356,7 @@ export function SiteApply({
                 .filter((f) => f.type !== 'file')
                 .map((f) => (
                   <label key={f.name}>
-                    {f.label}
+                    <span>{f.label}{f.required && !f.label.includes('*') ? ' *' : ''}</span>
                     {f.options.length ? (
                       <select
                         required={f.required}
@@ -327,54 +381,89 @@ export function SiteApply({
                   </label>
                 ))
             )}
-            {channel === 'gmail' && (
-              <button
-                type="button"
-                disabled={busy || !subject.trim() || !message.trim()}
-                onClick={async () => {
-                  setBusy(true)
-                  try {
-                    await request(path + '/draft', 'PUT', {
-                      coldEmailSubject: subject,
-                      coldEmailBody: message,
-                    })
-                    saveDraft(subject, message)
-                    close()
-                  } catch (e) {
-                    setError((e as Error).message)
-                  } finally {
-                    setBusy(false)
-                  }
-                }}
-              >
-                Save draft for later
-              </button>
+            {slotHasResume === false && (
+              <p className="site-apply-alert" role="status">
+                Upload a PDF resume in Application resumes above before submitting.
+              </p>
             )}
-            {channel === 'gmail' && !ready && <p role="status">{error || 'Loading Google authorization?'}</p>}
-            <button className="primary" disabled={busy || !ready}>
-              {busy
-                ? 'Submitting…'
-                : channel === 'gmail'
-                  ? 'Authorize Gmail and send application'
-                  : 'Submit employer form'}
-            </button>
+            <div className="actions">
+              {channel === 'gmail' && (
+                <button
+                  type="button"
+                  disabled={busy || !subject.trim() || !message.trim()}
+                  onClick={async () => {
+                    setBusy(true)
+                    try {
+                      await request(path + '/draft', 'PUT', {
+                        coldEmailSubject: subject,
+                        coldEmailBody: message,
+                      })
+                      saveDraft(subject, message)
+                      close()
+                    } catch (e) {
+                      setError((e as Error).message)
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  Save draft for later
+                </button>
+              )}
+              <button type="submit" className="primary" disabled={busy || slotHasResume === false}>
+                {busy
+                  ? 'Submitting…'
+                  : channel === 'gmail'
+                    ? 'Authorize Gmail and send application'
+                    : 'Submit employer form'}
+              </button>
+            </div>
           </form>
-          {channel === 'gmail' && <div className="actions">
-            <a className="button" href={'https://mail.google.com/mail/?' + new URLSearchParams({view:'cm',to:email || '',su:subject,body:message})}>Open draft in Gmail</a>
-            <small>Attach your PDF and send from Gmail. You can mark the job applied afterward.</small>
-          </div>}
+          {channel === 'gmail' && (
+            <div className="actions">
+              <a className="button" href={gmailDraftHref} target="_blank" rel="noreferrer"><ExternalLink />Open draft in Gmail</a>
+              <small>Attach your PDF and send from Gmail. You can mark the job applied afterward.</small>
+            </div>
+          )}
         </>
       )}
-      {!email && !board && (
-        <p>
-          This employer accepts applications on its own site. Your pick is saved so you can track it after
-          submitting.
-        </p>
+      {prepState === 'fallback' && (
+        <div className="site-apply-fallback">
+          {error ? (
+            <div className="site-apply-alert" role="alert">
+              <strong>{channel === 'gmail' ? 'Direct Gmail send unavailable' : 'Direct form submission is not supported for this employer'}</strong>
+              <p>{error} {channel === 'gmail' ? 'Use the Gmail draft link below, or mark the job applied once sent.' : `Apply directly on ${job.company}'s page below, then mark it applied here.`}</p>
+            </div>
+          ) : (
+            <p>
+              {job.company} accepts applications on its own site. Open the employer page to submit, then mark it applied here.
+            </p>
+          )}
+          <div className="actions">
+            {channel === 'gmail' && email ? (
+              <a className="button primary" href={gmailDraftHref} target="_blank" rel="noreferrer">
+                <ExternalLink />Open draft in Gmail
+              </a>
+            ) : externalUrl ? (
+              <a className="button primary" href={externalUrl} target="_blank" rel="noreferrer">
+                <ExternalLink />Open employer application
+              </a>
+            ) : null}
+            <button type="button" disabled={busy} onClick={() => void markAppliedOnSite()}>
+              {busy ? <Loader2 className="spin" /> : <Check />}Mark as applied
+            </button>
+          </div>
+        </div>
       )}
-      {error && <p role="alert">{error}</p>}
-      {(job.applyUrl || job.sourceUrl) && (
-        <a className="button" href={job.applyUrl || job.sourceUrl!} target="_blank" rel="noreferrer">
-          Open employer or source page
+      {showInlineForm && error && <p className="site-apply-alert" role="alert">{error}</p>}
+      {showInlineForm && externalUrl && (
+        <a className="button" href={externalUrl} target="_blank" rel="noreferrer">
+          <ExternalLink />Open employer or source page
+        </a>
+      )}
+      {prepState === 'checking' && externalUrl && (
+        <a className="button" href={externalUrl} target="_blank" rel="noreferrer">
+          <ExternalLink />Open employer or source page
         </a>
       )}
     </Dialog>

@@ -4,6 +4,7 @@ import test from 'node:test';
 import express from 'express';
 import { errorHandler } from '../dist/middleware/errorHandler.js';
 import { leverFormUrl } from '../dist/lib/portalApplication.js';
+import { greenhouseBoard } from '../dist/lib/greenhouseApplication.js';
 
 test('recognizes a public Lever posting and discards tracking parameters', () => {
   const path = '/example/01234567-abcd-1234-abcd-012345678901';
@@ -12,6 +13,20 @@ test('recognizes a public Lever posting and discards tracking parameters', () =>
     'https://jobs.lever.co' + path + '/apply',
   );
   assert.equal(leverFormUrl('https://example.org' + path), null);
+});
+
+test('greenhouseBoard checks employer keys across standard and EU Greenhouse origins', (t) => {
+  const prev = process.env.GREENHOUSE_BOARD_KEYS;
+  t.after(() => {
+    if (prev === undefined) delete process.env.GREENHOUSE_BOARD_KEYS;
+    else process.env.GREENHOUSE_BOARD_KEYS = prev;
+  });
+  process.env.GREENHOUSE_BOARD_KEYS = JSON.stringify({ acme: 'secret-key' });
+  assert.equal(greenhouseBoard('https://job-boards.greenhouse.io/gitlab/jobs/8930224002'), null);
+  assert.deepEqual(greenhouseBoard('https://job-boards.eu.greenhouse.io/acme/jobs/12345'), {
+    endpoint: 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/12345',
+    key: 'secret-key',
+  });
 });
 
 test('Gmail application records the provider receipt only after acceptance', async (t) => {

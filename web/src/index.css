@@ -366,3 +366,22 @@ body { background:linear-gradient(150deg,var(--card),var(--bg) 55%); min-height:
 .swipe-actions { border-top:1px solid var(--line); padding-top:1.15rem; }
 button.primary,.button.primary,.brandmark { background:linear-gradient(140deg,#343434,#080808);color:white; }
 :root[data-theme=dark] button.primary,:root[data-theme=dark] .button.primary { background:linear-gradient(140deg,#fff,#d9d9d9);color:#101010; }
+button:disabled,.button:disabled { opacity:.52; cursor:not-allowed; }
+button.primary:disabled,.button.primary:disabled { filter:grayscale(.35); }
+button.primary:disabled:hover,.button.primary:disabled:hover { filter:grayscale(.35); }
+.modal-form { display:grid; gap:.85rem; margin-block:.75rem; }
+.modal-form label, .modal-channel-picker { display:grid; gap:.35rem; font-weight:600; align-items:stretch; }
+.modal-form :is(input:not([type=file]), select, textarea), .modal-channel-picker select {
+  width:100%; min-width:0; border:1px solid var(--line); border-radius:6px;
+  padding:.55rem .7rem; background:var(--bg); color:var(--ink); font:inherit; font-weight:400;
+}
+.modal-form input[type=file] { width:100%; font-weight:400; }
+.modal-form textarea { resize:vertical; }
+.site-apply-fallback { display:grid; gap:.9rem; margin-block:.5rem; }
+.site-apply-alert {
+  display:grid; gap:.3rem; padding:.8rem .95rem; border-radius:8px;
+  background:var(--soft); border:1px solid var(--line); border-left:4px solid var(--green);
+  color:var(--ink); font-size:.9rem; line-height:1.45; margin:0;
+}
+.site-apply-alert p { margin:0; color:var(--ink); }
+

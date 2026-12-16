@@ -9,7 +9,13 @@ export function greenhouseBoard(value) {
         return null;
     }
     const path = url.pathname.match(/^\/([\w-]+)\/jobs\/(\d+)\/?$/);
-    if (!path || !['https://boards.greenhouse.io', 'https://job-boards.greenhouse.io'].includes(url.origin))
+    if (!path ||
+        ![
+            'https://boards.greenhouse.io',
+            'https://job-boards.greenhouse.io',
+            'https://boards.eu.greenhouse.io',
+            'https://job-boards.eu.greenhouse.io',
+        ].includes(url.origin))
         return null;
     const credentials = z.record(z.string()).parse(JSON.parse(process.env.GREENHOUSE_BOARD_KEYS || '{}'));
     const key = Object.hasOwn(credentials, path[1]) ? credentials[path[1]] : null;

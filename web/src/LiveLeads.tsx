@@ -737,7 +737,9 @@ export function LiveLeads({
         </SwipeCard>
       })}
     </div>}
-    {applying && <SiteApply key={applying.jobLead.id} lead={applying} saveDraft={(subject,message)=>replace?.({...applying,status:'PICKED',coldEmailSubject:subject,coldEmailBody:message})} close={() => setApplying(null)} done={() => {
+    {applying && <SiteApply key={applying.jobLead.id} lead={applying} saveDraft={(subject,message)=>replace?.({...applying,status:'PICKED',coldEmailSubject:subject,coldEmailBody:message})} close={() => setApplying(null)} markApplied={() => {
+      update(applying.jobLead.id,'APPLIED'); setApplying(null); showToast('Marked as applied. Find it in Applied.', 'success')
+    }} done={() => {
       update(applying.jobLead.id,'APPLIED'); setApplying(null); showToast('Application submitted. Find it in Applied.', 'success')
     }}/>}
     {detailLead && <Dialog title={detailLead.jobLead.role + ' · ' + detailLead.jobLead.company} close={() => { setDetailId(''); if (pasteId === detailLead.jobLead.id) setPasteId('') }} busy={!!busy}>
