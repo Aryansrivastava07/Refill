@@ -46,9 +46,9 @@ function JobDetail({ job, status, change, notify, candidateSkills, onAddSkill }:
   async function copy(value: string) {
     try { await navigator.clipboard.writeText(value); notify('Draft copied.') } catch { notify('Select the draft text and copy it manually.'); if (value === draft.referral) setKind('referral') }
   }
-  return <article className="detail panel"><div className="spread"><span className="eyebrow">{job.source}</span><span className="badge"><CircleCheck/> Verified open · sample</span></div>
+  return <article className="detail"><div className="spread"><span className="stitch-cat-pill">{job.source}</span><span className="stitch-verified-pill"><CircleCheck size={13}/> Verified open · sample</span></div>
     <div className="role-head"><Company job={job}/><div><h2>{job.role}</h2><span>{job.company}</span></div></div>
-    <div className="chips"><span><MapPin/>{job.location}</span><span>{job.mode}</span><span>{job.level}</span></div>
+    <div className="chips"><span><MapPin size={14}/>{job.location}</span><span>{job.mode}</span><span>{job.level}</span></div>
     <JobFacts skills={job.skills} candidateSkills={candidateSkills} onAddSkill={onAddSkill} matchReason={job.matchReason} experienceText={job.level + ' · ' + (job.id === 'razorpay' ? '2+ years' : job.level === 'Associate' ? '1–3 years' : '2–5 years')}
       summary={job.excerpt || job.company + ' is hiring a ' + job.role + ' in ' + job.location + ' for work involving ' + job.skills.join(', ') + '.'}/>
     <MatchDetails score={job.score} reason={job.matchReason}/>
