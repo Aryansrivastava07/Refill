@@ -33,6 +33,8 @@ export async function jobMatchEvidence(key, profile, jobs) {
         workMode: job.workMode,
         experienceLevel: job.experienceLevel,
         experienceText: job.experienceText || null,
+        minYearsExp: job.minYearsExp ?? null,
+        maxYearsExp: job.maxYearsExp ?? null,
         skills: job.skills.slice(0, 20),
         eligibility: job.eligibility || null,
         description: (job.summary || job.rawSourceText || '').slice(0, 1200),

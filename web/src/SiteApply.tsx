@@ -61,17 +61,17 @@ function gmailToken() {
         scope: 'https://www.googleapis.com/auth/gmail.send',
         prompt: 'select_account',
         callback: (r) =>
-          r.access_token ? resolve(r.access_token) : reject(Error('Google did not authorize sending (' + (r.error || 'unknown error') + '). Check the selected account and this OAuth project?s audience.')),
+          r.access_token ? resolve(r.access_token) : reject(Error('Google did not authorize sending (' + (r.error || 'unknown error') + '). Check the selected account and OAuth project settings.')),
         error_callback: (e) => reject(Error(e.type === 'popup_failed_to_open' ? 'Your browser blocked the Google popup. Allow popups for Refill, then try again.' : 'Google authorization did not finish. Close the account window and try again.')),
       })
       .requestAccessToken()
   })
 }
 
-export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?: boolean) => void }) {
+export function ResumeLibrary({ onSelect, disabled = false }: { onSelect?: (slot: number, hasFile: boolean) => void, disabled?: boolean }) {
   const [files, setFiles] = useState<Resume[]>([])
   const [slot, setSlot] = useState(1)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const onSelectRef = useRef(onSelect)
   onSelectRef.current = onSelect
@@ -79,14 +79,14 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?
     const next = await request<Resume[]>('workspace/resumes')
     setFiles(next)
     onSelectRef.current?.(activeSlot, next.some((r) => r.slot === activeSlot))
-    return next
   }
   useEffect(() => {
-    void refresh(1).catch((e) => setError(e.message))
+    void refresh(1).catch((e) => setError(e.message)).finally(() => setBusy(false))
   }, [])
   async function upload(file?: File) {
     if (!file) return
     setBusy(true)
+    onSelect?.(slot, false)
     setError('')
     try {
       if (file.size > 4194304) throw Error('Choose a PDF up to 4 MB.')
@@ -99,6 +99,7 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?
       await request('workspace/resumes/' + slot, 'PUT', { name: file.name, base64 })
       await refresh(slot)
     } catch (e) {
+      onSelect?.(slot, hasSelected)
       setError((e as Error).message)
     } finally {
       setBusy(false)
@@ -108,14 +109,14 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?
   const hasSelected = files.some((r) => r.slot === slot)
   return (
     <section className="stitch-subcard" aria-label="Application resumes">
-      <div className="stitch-resume-row">
+      <fieldset className="stitch-resume-row" disabled={disabled || busy}>
         <label className="stitch-resume-select-wrap">
           <span className="stitch-subcard-label">Application resume</span>
           <select
-            disabled={busy}
             value={slot}
             onChange={(e) => {
               const n = Number(e.target.value)
+              setError('')
               setSlot(n)
               onSelect?.(n, files.some((r) => r.slot === n))
             }}
@@ -131,8 +132,7 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?
           ref={fileInputRef}
           type="file"
           accept="application/pdf"
-          className="sr-only"
-          disabled={busy}
+          hidden
           onChange={(e) => {
             void upload(e.target.files?.[0])
             e.target.value = ''
@@ -142,7 +142,6 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?
           <button
             type="button"
             className="stitch-icon-btn"
-            disabled={busy}
             title={hasSelected ? 'Replace selected PDF' : 'Upload PDF'}
             aria-label={hasSelected ? 'Replace selected PDF' : 'Upload PDF'}
             onClick={() => fileInputRef.current?.click()}
@@ -154,13 +153,13 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?
               <button
                 type="button"
                 className="stitch-icon-btn"
-                disabled={busy}
                 title="Rename resume"
                 aria-label="Rename resume"
                 onClick={async () => {
                   const name = window.prompt('Resume name', files.find((r) => r.slot === slot)?.name)?.trim()
                   if (!name) return
                   setBusy(true)
+                  setError('')
                   try {
                     await request('workspace/resumes/' + slot, 'PATCH', { name })
                     await refresh(slot)
@@ -176,15 +175,17 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?
               <button
                 type="button"
                 className="stitch-icon-btn danger"
-                disabled={busy}
                 title="Remove selected resume"
                 aria-label="Remove selected resume"
                 onClick={async () => {
                   setBusy(true)
+                  setError('')
+                  onSelect?.(slot, false)
                   try {
                     await request('workspace/resumes/' + slot, 'DELETE')
                     await refresh(slot)
                   } catch (e) {
+                    onSelect?.(slot, hasSelected)
                     setError((e as Error).message)
                   } finally {
                     setBusy(false)
@@ -196,7 +197,7 @@ export function ResumeLibrary({ onSelect }: { onSelect?: (slot: number, hasFile?
             </>
           )}
         </div>
-      </div>
+      </fieldset>
       {busy && <p className="stitch-inline-status" role="status">Updating resume…</p>}
       {error && <p role="alert" className="site-apply-alert">{error}</p>}
     </section>
@@ -326,7 +327,7 @@ export function SiteApply({
   async function send(e: FormEvent) {
     e.preventDefault()
     if (prepState !== 'ready' || busy) return
-    if (slotHasResume === false) {
+    if (!slotHasResume) {
       setError('Upload or select a saved PDF resume in Application resumes first.')
       return
     }
@@ -398,7 +399,7 @@ export function SiteApply({
       )}
       {showInlineForm && (
         <>
-          <ResumeLibrary onSelect={(s, hasFile) => { setSlot(s); setSlotHasResume(hasFile) }} />
+          <ResumeLibrary disabled={busy} onSelect={(s, hasFile) => { setSlot(s); setSlotHasResume(hasFile) }} />
           <form className="modal-form" onSubmit={send}>
             {channel === 'gmail' ? (
               <>
@@ -495,7 +496,7 @@ export function SiteApply({
                 </button>
               )}
               {(!isGmail || gmailReady) && (
-                <button type="submit" className="primary" disabled={busy || drafting || slotHasResume === false}>
+                <button type="submit" className="primary" disabled={busy || drafting || !slotHasResume}>
                   {busy
                     ? 'Submitting…'
                     : channel === 'gmail'
@@ -545,12 +546,7 @@ export function SiteApply({
         </div>
       )}
       {showInlineForm && !(isGmail && prepState === 'fallback') && error && <p className="site-apply-alert" role="alert">{error}</p>}
-      {showInlineForm && externalUrl && (
-        <a className="button" href={externalUrl} target="_blank" rel="noreferrer">
-          <ExternalLink />Open employer or source page
-        </a>
-      )}
-      {prepState === 'checking' && externalUrl && (
+      {(showInlineForm || prepState === 'checking') && externalUrl && (
         <a className="button" href={externalUrl} target="_blank" rel="noreferrer">
           <ExternalLink />Open employer or source page
         </a>
@@ -562,6 +558,7 @@ export function SiteApply({
 export function BatchApplications({ leads, sent }: { leads: Lead[]; sent: (id: string) => void }) {
   const [open, setOpen] = useState(false)
   const [slot, setSlot] = useState(1)
+  const [hasResume, setHasResume] = useState(false)
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
   const cancel = useRef(false)
@@ -612,10 +609,11 @@ export function BatchApplications({ leads, sent }: { leads: Lead[]; sent: (id: s
     }
   }
   if (!open)
-    return drafts.length > 1 ? (
+    return drafts.length > 1 && import.meta.env.VITE_GOOGLE_CLIENT_ID ? (
       <button
         onClick={() => {
           setMessage('')
+          setHasResume(false)
           setOpen(true)
           void loadGoogle().catch((e) => setMessage(e.message))
         }}
@@ -625,7 +623,7 @@ export function BatchApplications({ leads, sent }: { leads: Lead[]; sent: (id: s
     ) : null
   return (
     <Dialog title="Review application emails" close={() => setOpen(false)} busy={pending}>
-      <ResumeLibrary onSelect={setSlot} />
+      <ResumeLibrary disabled={pending} onSelect={(s, hasFile) => { setSlot(s); setHasResume(hasFile) }} />
       {drafts.map((l) => (
         <details key={l.jobLead.id}>
           <summary>
@@ -646,7 +644,7 @@ export function BatchApplications({ leads, sent }: { leads: Lead[]; sent: (id: s
           Cancel remaining emails
         </button>
       ) : (
-        <button disabled={!drafts.length} onClick={sendAll}>
+        <button disabled={!drafts.length || !hasResume} onClick={sendAll}>
           Authorize Gmail and send {drafts.length} emails
         </button>
       )}
@@ -656,6 +654,7 @@ export function BatchApplications({ leads, sent }: { leads: Lead[]; sent: (id: s
 
 export function ReferralEmail({ lead }: { lead: Lead }) {
   const [editing, setEditing] = useState(false)
+  const [hasResume, setHasResume] = useState(false)
   const [recipient, setRecipient] = useState('')
   const [message, setMessage] = useState(
     lead.referralDmBody ||
@@ -671,7 +670,7 @@ export function ReferralEmail({ lead }: { lead: Lead }) {
       <button
         onClick={() => {
           setEditing(true)
-          void loadGoogle().catch((e) => setStatus(e.message))
+          if (import.meta.env.VITE_GOOGLE_CLIENT_ID) void loadGoogle().catch((e) => setStatus(e.message))
         }}
       >
         Request a referral by email
@@ -680,11 +679,16 @@ export function ReferralEmail({ lead }: { lead: Lead }) {
   return (
     <section className="panel">
       <h3>Request a referral</h3>
-      <ResumeLibrary onSelect={setSlot} />
+      <ResumeLibrary disabled={busy} onSelect={(s, hasFile) => { setSlot(s); setHasResume(hasFile) }} />
       <form
         className="modal-form"
         onSubmit={async (e) => {
           e.preventDefault()
+          if (!import.meta.env.VITE_GOOGLE_CLIENT_ID) {
+            const draft = new URLSearchParams({ view: 'cm', to: recipient, su: 'Referral request for ' + lead.jobLead.role, body: message })
+            window.open('https://mail.google.com/mail/?' + draft, '_blank', 'noopener,noreferrer')
+            return
+          }
           setBusy(true)
           setStatus('')
           try {
@@ -710,7 +714,9 @@ export function ReferralEmail({ lead }: { lead: Lead }) {
           Your note
           <textarea required rows={4} value={message} onChange={(e) => setMessage(e.target.value)} />
         </label>
-        <button disabled={busy}>Authorize Gmail and send referral request</button>
+        {import.meta.env.VITE_GOOGLE_CLIENT_ID
+          ? <button disabled={busy || !hasResume}>Authorize Gmail and send referral request</button>
+          : <><button>Open draft in Gmail</button><small>Attach your PDF and send from Gmail. Only direct sends appear in Referrals.</small></>}
       </form>
       {status && <p role="status">{status}</p>}
     </section>

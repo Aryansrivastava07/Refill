@@ -19,7 +19,7 @@ import { ToastHost, showToast } from './Toast'
 
 function route() {
   const id = location.hash.slice(1)
-  if (id === 'discover' || id === 'account/chat' || id === 'account/referrals' || id === 'account/picked' || id === 'account/social') return id
+  if (id === 'discover' || id === 'account/chat' || id === 'account/referrals' || id === 'account/picked' || id === 'account/social' || id === 'account/review') return id
   if (id.startsWith('account/') && tabs.some(tab => 'account/' + tab.id === id)) return id
   return tabs.some(tab => tab.id === id) ? id : ''
 }
@@ -122,9 +122,14 @@ export function App() {
     const navigate = () => { setTab(route()); setModal(null); window.scrollTo(0, 0) }
     const reels = () => setFilters({ ...defaults, Source: 'Instagram Reel' })
     window.addEventListener('hashchange', navigate); window.addEventListener('show-reels', reels)
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => { window.removeEventListener('hashchange', navigate); window.removeEventListener('show-reels', reels); clearInterval(timer) }
+    return () => { window.removeEventListener('hashchange', navigate); window.removeEventListener('show-reels', reels) }
   }, [])
+  useEffect(() => {
+    if (!tabs.some(item => item.id === tab)) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [tab])
   useEffect(() => { applyRouteSeo(tab) }, [tab])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'

@@ -3,7 +3,8 @@ import { randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypt
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { syncUserQueue } from '../lib/queue.js';
+import { candidateForRank, syncUserQueue, wakeSnoozed } from '../lib/queue.js';
+import { currentRecommendations, eligibleQueueItems, queueOrder } from '../lib/morningQueue.js';
 import { candidateSchema } from '../lib/gemini.js';
 import { env } from '../config/env.js';
 import { HttpError, handle } from '../middleware/errorHandler.js';
@@ -93,19 +94,16 @@ async function reply(userId, prompt, externalId) {
                 '/#account/picked';
     }
     else if (/job|queue|match|hello|hi\b/i.test(prompt)) {
-        const rows = await prisma.queueItem.findMany({
-            where: {
-                userId,
-                status: 'QUEUED',
-                jobLead: {
-                    linkStatus: { not: 'EXPIRED' },
-                    OR: [{ deadline: null }, { deadline: { gte: new Date() } }],
-                },
-            },
-            orderBy: { matchScore: 'desc' },
-            take: 5,
-            include: { jobLead: { select: { company: true, role: true, location: true } } },
-        });
+        await wakeSnoozed(userId);
+        const now = new Date();
+        const [profile, queued] = await Promise.all([
+            prisma.candidateProfile.findUnique({ where: { userId } }),
+            prisma.queueItem.findMany({
+                where: eligibleQueueItems(userId, now), orderBy: queueOrder,
+                select: { matchScore: true, matchReason: true, jobLead: true },
+            }),
+        ]);
+        const rows = currentRecommendations(queued, candidateForRank(profile), now).slice(0, 5);
         answer =
             (rows.map((r) => r.jobLead.role + ' · ' + r.jobLead.company + ' · ' + r.jobLead.location).join('\n') ||
                 'Upload your resume and refresh matches to build your queue.') +

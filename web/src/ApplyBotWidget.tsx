@@ -22,13 +22,7 @@ export type BotLeadOption = {
   summary?: string | null
 }
 
-export function ApplyBotWidget({
-  jobs,
-  hasProfile,
-}: {
-  jobs?: BotLeadOption[]
-  hasProfile: boolean
-}) {
+export function ApplyBotWidget({ jobs }: { jobs?: BotLeadOption[] }) {
   const [open, setOpen] = useState(false)
   const [question, setQuestion] = useState('')
   const [tone, setTone] = useState<'concise' | 'star' | 'technical'>('concise')
@@ -40,10 +34,6 @@ export function ApplyBotWidget({
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!hasProfile) {
-      showToast('Upload your resume in Profile & Resume first.', 'info')
-      return
-    }
     const cleanQ = question.trim()
     if (cleanQ.length < 2) return
     setBusy(true)

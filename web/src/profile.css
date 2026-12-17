@@ -50,11 +50,17 @@ dialog[open]:has(.profile-edit-form) {
   flex-direction: column;
   overflow: hidden;
 }
-dialog:has(.profile-edit-form) > .spread, .edit-actions {
+dialog:has(.profile-edit-form) .dialog-body {
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding: 0;
+  gap: 0;
+}
+dialog:has(.profile-edit-form) .dialog-head, .edit-actions {
   flex: none;
   padding: .9rem clamp(1rem, 3vw, 1.75rem);
 }
-dialog:has(.profile-edit-form) > .spread { border-bottom: 1px solid var(--line); }
+dialog:has(.profile-edit-form) .dialog-head { border-bottom: 1px solid var(--line); }
 .profile-edit-form { display: flex; flex-direction: column; min-height: 0; }
 .profile-edit-scroll { overflow-y: auto; overscroll-behavior: contain; }
 .profile-edit-form fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
@@ -78,6 +84,11 @@ dialog:has(.profile-edit-form) > .spread { border-bottom: 1px solid var(--line);
   .edit-columns, .edit-links { grid-template-columns: minmax(0, 1fr); }
   .candidate-grid { grid-template-columns: minmax(0,1fr); }
   .resume-heading { flex-basis: 100%; }
+}
+@media(max-width:420px) {
+  .candidate-grid dl div { grid-template-columns: minmax(0,1fr); gap: .15rem; }
+  .candidate-grid dt { color: var(--sub); font-size: .8125rem; }
+  .profile-edit-form .edit-modes { grid-template-columns: minmax(0,1fr); }
 }
 
 .job-facts { min-width: 0; margin-block: .75rem; overflow-wrap: anywhere; }

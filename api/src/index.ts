@@ -106,7 +106,7 @@ export function createApp() {
         normalizedRole: true, minYearsExp: true, maxYearsExp: true, salaryMinLpa: true, salaryMaxLpa: true,
         id: true, role: true, company: true, location: true, attribution: true, boardKey: true, sourceType: true, sourceUrl: true, applyUrl: true, eligibility: true,
       },
-      orderBy: [{ postedAt: 'desc' }, { scrapedAt: 'desc' }, { id: 'asc' }],
+      orderBy: [{ postedAt: { sort: 'desc', nulls: 'last' } }, { scrapedAt: 'desc' }, { id: 'asc' }],
       take: 100,
       ...(after ? { cursor: { id: after }, skip: 1 } : {}),
     });

@@ -149,15 +149,16 @@ export function JobFacts({
   )
 }
 
-export function MatchDetails({ score, reason }: { score: number, reason: string | null }) {
+export function MatchDetails({ score, reason, decision }: { score: number, reason: string | null, decision?: 'eligible' | 'review' | 'excluded' }) {
   if (!reason) return null
+  const scored = decision !== 'excluded' && decision !== 'review'
   return (
     <div className="stitch-subcard">
       <div className="spread">
-        <span className="stitch-section-label">Why this matches</span>
-        <span className="stitch-match-pill tabular-nums">{score}% Match</span>
+        <span className="stitch-section-label">{scored ? 'Match breakdown' : decision === 'review' ? 'Needs review' : 'Outside preferences'}</span>
+        {scored && <span className="stitch-match-pill tabular-nums">{score}% Match</span>}
       </div>
-      <p className="stitch-muted-body">{reason}</p>
+      {reason.split('\n').map((line, index) => <p className="stitch-muted-body" key={index}>{line}</p>)}
     </div>
   )
 }

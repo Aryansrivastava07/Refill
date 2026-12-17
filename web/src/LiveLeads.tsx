@@ -52,6 +52,8 @@ type SearchResponse = {
 }
 
 export type Lead = {
+  decision?: 'eligible' | 'review' | 'excluded'
+  stretch?: boolean
   receipt?: {provider:string,recipient:string,reference?:string} | null
   outcome?: string | null
   emailDispatch?: string | null
@@ -232,6 +234,8 @@ export function PublicJobs({ personal }: { personal: boolean }) {
               summary: item.summary ?? null,
               compensation: item.compensation ?? null,
               experienceText: item.experienceText ?? null,
+              minYearsExp: item.minYearsExp ?? null,
+              maxYearsExp: item.maxYearsExp ?? null,
               applyUrl: item.applyUrl,
               sourceUrl: item.sourceUrl ?? null,
               attribution: item.attribution ?? 'Web search',
@@ -240,7 +244,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
         : { jobLeadId: item.id }
       const saved = await request<{ id: string; matchScore: number }>('workspace/leads/save', 'POST', payload)
       setSavedIds(prev => ({ ...prev, [item.id]: saved.matchScore }))
-      showToast(`Saved "${item.role}" at ${item.company} (${saved.matchScore}% match).`, 'success')
+      showToast(`Saved "${item.role}" at ${item.company} in Social leads.`, 'success')
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Unable to save this role.', 'error')
     } finally {
@@ -356,7 +360,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
               <h3>{j.role}</h3>
               <p className="lead-company">{j.company}{j.location ? ' · ' + j.location : ''}</p>
             </div>
-            {searchItem && <span className="stitch-match-pill">{searchItem.relevanceScore}% Match</span>}
+            {searchItem && <span className="stitch-match-pill" title="Based on your search terms">{searchItem.relevanceScore}% search relevance</span>}
           </div>
           <p className="lead-meta-line">{metaParts.join(' · ')}</p>
           {!!j.skills?.length && <ul className="skill-list compact-skills">
@@ -369,7 +373,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
             <div className="stitch-card-footer-left">
               <button type="button" className="btn-compact" onClick={() => setDetail(j)}>Details</button>
               {personal && (savedScore !== undefined
-                ? <span className="stitch-match-pill">Saved · {savedScore}%</span>
+                ? <span className="stitch-match-pill">{savedScore ? 'Saved · ' + savedScore + '%' : 'Saved'}</span>
                 : <button type="button" className="btn-compact" disabled={savingId === j.id} onClick={() => void saveToQueue(j)}>{savingId === j.id ? <Loader2 size={14} className="spin" /> : <BookmarkPlus size={14} />}{savingId === j.id ? 'Saving…' : 'Save'}</button>)}
             </div>
             {j.applyUrl && <a className="button primary btn-compact" href={j.applyUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />Apply</a>}
@@ -396,7 +400,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
         <div className="stitch-modal-footer-split">
           <div><Links job={detail} /></div>
           {personal && (savedIds[detail.id] !== undefined
-            ? <span className="stitch-match-pill">Saved ({savedIds[detail.id]}% match)</span>
+            ? <span className="stitch-match-pill">{savedIds[detail.id] ? 'Saved · ' + savedIds[detail.id] + '%' : 'Saved'}</span>
             : <button type="button" className="primary" disabled={savingId === detail.id} onClick={() => void saveToQueue(detail)}>{savingId === detail.id ? <Loader2 size={15} className="spin" /> : <BookmarkPlus size={15} />}{savingId === detail.id ? 'Saving…' : 'Save to queue'}</button>)}
         </div>
       </div>
@@ -499,8 +503,8 @@ function LeadDetailView({
         <p>{j.sharedContent}</p>
       </section>
     )}
-    <SourceDescription key={j.id} id={j.id}/>
-    <MatchDetails score={lead.matchScore} reason={lead.matchReason}/>
+    <SourceDescription id={j.id}/>
+    <MatchDetails score={lead.matchScore} reason={lead.matchReason} decision={lead.decision}/>
     {j.eligibility && j.eligibility !== j.location && <p className="meta"><strong>Eligibility:</strong> {j.eligibility}</p>}
     {lead.coldEmailBody && <OutreachBox lead={lead} copy={onCopy}/>}
     <ReferralFinderPanel company={j.company} role={j.role} location={j.location} personal autoLoad onCopy={onCopy}/>
@@ -509,7 +513,7 @@ function LeadDetailView({
       {lead.receipt.provider==='Lever' && <button onClick={async()=>{try{setProof((await request<{image:string}>('workspace/leads/'+j.id+'/proof')).image)}catch(e){showToast((e as Error).message,'info')}}}>View confirmation screenshot</button>}
       {proof && <img style={{maxWidth:'100%'}} src={proof} alt="Employer submission confirmation"/>}
     </section>}
-    <ReferralEmail key={j.id} lead={lead}/>
+    <ReferralEmail lead={lead}/>
     <div className="detail-footer">
       <div className="actions">
         {lead.status === 'QUEUED' ? <>
@@ -556,6 +560,7 @@ export function LiveLeads({
   queue,
   picked = false,
   social = false,
+  review = false,
   applied = false,
   hasKey,
   candidateSkills,
@@ -568,6 +573,7 @@ export function LiveLeads({
   queue: boolean
   picked?: boolean
   social?: boolean
+  review?: boolean
   applied?: boolean
   hasKey?: boolean
   candidateSkills?: string[]
@@ -583,7 +589,8 @@ export function LiveLeads({
   const [pasteText, setPasteText] = useState('')
   const [filters, setFilters] = useState<JobFilterState>(emptyJobFilters)
   const expired = (l: Lead) => l.jobLead.linkStatus === 'EXPIRED' || Boolean(l.jobLead.deadline && Date.parse(l.jobLead.deadline) < Date.now())
-  const baseRows = picked ? leads.filter(l => l.status === 'PICKED') : queue
+  const baseRows = review ? leads.filter(l => l.status === 'QUEUED' && l.decision === 'review')
+    : picked ? leads.filter(l => l.status === 'PICKED') : queue
     ? leads.filter(l => l.status === 'QUEUED' && !expired(l))
     : applied
       ? leads.filter(l => l.status === 'APPLIED')
@@ -642,7 +649,8 @@ export function LiveLeads({
     catch { showToast('Select the draft and copy it manually.', 'info') }
   }
 
-  const emptyMessage = social
+  const emptyMessage = review ? 'There are no jobs waiting for more information.'
+    : social
     ? 'No social or Telegram leads yet. Forward a post to your linked Telegram bot or click Add lead above.'
     : applied
       ? 'Mark any role as Applied from your Queue or Leads tab to track your submitted applications here.'
@@ -657,13 +665,13 @@ export function LiveLeads({
         items={baseRows.map(l => ({ ...l.jobLead, status: l.status }))}
         filters={filters}
         onChange={setFilters}
-        showStatus={!queue && !applied}
+        showStatus={!queue && !applied && !review}
         totalFiltered={rows.length}
       />
     )}
     {!rows.length && <div className="panel empty">
       <Inbox />
-      <h2>{hasFilters ? 'No matching leads for these filters' : picked ? 'No picked jobs yet' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
+      <h2>{hasFilters ? 'No matching leads for these filters' : review ? 'Nothing to review' : picked ? 'No picked jobs yet' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
       <p>{hasFilters ? 'Reset filters to see all matching leads.' : picked ? 'Pick a job from your morning queue to see it here.' : emptyMessage}</p>
       {hasFilters ? <button type="button" onClick={() => setFilters(emptyJobFilters)}>Clear filters</button> : applied && <a href="#account/queue" className="button">Review Morning queue</a>}
     </div>}
@@ -707,7 +715,7 @@ export function LiveLeads({
                     <p className="lead-company">{j.company}{j.location ? ' · ' + j.location : ''}</p>
                   </div>
                   <div className="stitch-score-col">
-                    <span className="stitch-match-pill">{l.matchScore}% Match</span>
+                    <span className="stitch-match-pill">{l.stretch ? 'Stretch · ' : ''}{l.matchScore}% Match</span>
                     {forwarded && <span className="stitch-tag-muted">Social lead</span>}
                   </div>
                 </div>
@@ -758,7 +766,9 @@ export function LiveLeads({
                 <p className="lead-company">{j.company}{j.location ? ' · ' + j.location : ''}</p>
               </div>
               <div className="stitch-score-col">
-                <span className="stitch-match-pill">{l.matchScore}% Match</span>
+                {l.decision === 'review' || l.decision === 'excluded'
+                  ? <span className="badge badge-warn">{l.decision === 'review' ? 'Needs review' : 'Outside preferences'}</span>
+                  : <span className="stitch-match-pill">{l.stretch ? 'Stretch · ' : ''}{l.matchScore}% Match</span>}
                 <span className={'lead-state' + (isExpired || unindexed ? ' warn' : '')}>
                   {l.status === 'APPLIED' && l.appliedAt
                     ? `Applied · ${l.appliedAt.slice(0, 10)}`
@@ -768,10 +778,11 @@ export function LiveLeads({
                         ? 'Unindexed'
                         : forwarded
                           ? 'Social lead'
-                          : readable(l.status)}
+                          : l.status === 'QUEUED' && (l.decision === 'review' || l.decision === 'excluded') ? null : readable(l.status)}
                 </span>
               </div>
             </div>
+            {(l.decision === 'review' || l.decision === 'excluded') && <p className="lead-state warn">{l.matchReason}</p>}
             {metaLine && <p className="lead-meta-line">{metaLine}</p>}
             {!!ordered.length && <ul className="skill-list compact-skills">
               {ordered.slice(0, 4).map((s, n) => {
@@ -834,6 +845,7 @@ export function LiveLeads({
     {detailLead && <Dialog title={detailLead.jobLead.role} subtitle={detailLead.jobLead.company + (detailLead.jobLead.location ? ' · ' + detailLead.jobLead.location : '')} close={() => { setDetailId(''); if (pasteId === detailLead.jobLead.id) setPasteId('') }} busy={!!busy}>
       <div className="lead-detail-modal">
         <LeadDetailView
+          key={detailLead.jobLead.id}
           lead={detailLead}
           isExpired={expired(detailLead)}
           hasKey={hasKey}

@@ -148,7 +148,7 @@ export async function digests(now = new Date()) {
       orderBy: queueOrder,
       select: { matchScore: true, matchReason: true, jobLead: true },
     });
-    const top = currentRecommendations(rows, candidateForRank(user.profile)).slice(0, 3);
+    const top = currentRecommendations(rows, candidateForRank(user.profile), now).slice(0, 3);
     if (!top.length) continue;
     const claim = await prisma.user.updateMany({ where: { ...due, id: user.id, telegramChatId: user.telegramChatId }, data: { lastDigestDay: day } });
     if (!claim.count) continue;

@@ -297,10 +297,9 @@ def process_ingestion_task(db: WorkerDB, task: dict[str, Any]) -> str:
     job.embedding_text = build_job_embedding_text(job)
     embed_canonical_jobs([job], api_key=api_key or None)
 
-    user_skills = {s.lower() for s in ctx.get("skills", [])}
-    overlap = len(user_skills & {s.lower() for s in skills}) if skills else 0
-    match_score = min(100, round(50 * overlap / len(skills)) + 30) if skills and user_skills else 40
-    match_reason = f"Async reel capture · Matched {overlap}/{len(skills)} skills." if skills else "Async reel capture saved."
+    # The API checks eligibility against the current profile on read and sync.
+    match_score = 0
+    match_reason = "Reel saved. Eligibility check pending."
     name = ctx.get("user_name") or "Candidate"
     draft = {
         "subject": f"Interest in the {role} role at {company}",

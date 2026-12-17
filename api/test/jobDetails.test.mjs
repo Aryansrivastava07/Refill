@@ -13,16 +13,16 @@ test('older listings retain source-stated pay, experience and skills', () => {
   assert.equal(jobDetails({ ...fields, rawSourceText: 'Revenue grew to $1 million.' }).compensation, null);
 });
 
-test('skills (50), role (30) and experience (20) enforce role relevance and avoid 67% false positives', async () => {
+test('skills (40), role (30), experience (20) and freshness (10) enforce role relevance', async () => {
   const { rank } = await import('../dist/lib/matching.js');
   const job = { role: 'Frontend Developer', skills: ['JavaScript', 'React.js', 'Python'], experienceText: '3–5 years', experienceLevel: 'MID' };
   const profile = { skills: ['Java', 'React', 'react'], targetRoles: ['Frontend Engineer'], yearsOfExperience: 3, experienceLevel: 'MID' };
   const match = rank(job, profile);
-  // React (1.0) + JavaScript adjacent to React? No, React + Java are not adjacent to JS/Python -> 1/3 of 50 = 17 + 30 role + 20 exp = 67? Wait: let's assert exact behavior!
-  assert.equal(match.matchScore, 67);
-  assert.match(match.matchReason, /Skills 17\/50.*React\.js/);
+  assert.equal(match.matchScore, 63);
+  assert.match(match.matchReason, /Skills 13\/40.*React\.js/);
   assert.match(match.matchReason, /Missing: JavaScript, Python/);
-  assert.equal(rank({ ...job, ownerId: 'user', workMode: 'REMOTE', sourceType: 'MANUAL' }, profile).matchScore, 67);
+  assert.match(match.matchReason, /Freshness 0\/10/);
+  assert.equal(rank({ ...job, ownerId: 'user', workMode: 'REMOTE', sourceType: 'MANUAL' }, profile).matchScore, 63);
   assert.equal(rank(job, { ...profile, yearsOfExperience: 1 }).matchScore, 0);
   // Unrelated role (Sales Engineer vs Frontend Developer) cannot score >= 50 even if years match!
   assert.ok(rank(job, { ...profile, targetRoles: ['Sales Engineer'] }).matchScore <= 42);
@@ -35,7 +35,7 @@ test('skills (50), role (30) and experience (20) enforce role relevance and avoi
   assert.ok(rank(mtsJob, mtsCand).matchScore <= 42);
   assert.equal(rank({ ...job, workMode: 'ONSITE' }, { ...profile, workModes: ['REMOTE'] }).matchScore, 0);
   assert.equal(rank(job, null).matchScore, 0);
-  assert.equal(rank(job, { ...profile, skills: job.skills }).matchScore, 100);
+  assert.equal(rank(job, { ...profile, skills: job.skills }).matchScore, 90);
 });
 
 test('matching decodes HTML-encoded descriptions, uses resume evidence, and handles adjacent skills', async () => {
@@ -54,9 +54,9 @@ test('matching decodes HTML-encoded descriptions, uses resume evidence, and hand
     rawResumeText: 'Built production TypeScript web apps.',
   };
   const match = rank(job, profile);
-  // React (1.0) + TypeScript from resume (1.0) + Next.js adjacent to React (0.5) => 2.5/3 * 50 = 42 + 30 role + 20 exp = 92
-  assert.equal(match.matchScore, 92);
-  assert.match(match.matchReason, /Skills 42\/50/);
+  // React (1.0) + TypeScript from resume (1.0) + Next.js adjacent to React (0.5) => 2.5/3 * 40 = 33 + 30 role + 20 exp = 83
+  assert.equal(match.matchScore, 83);
+  assert.match(match.matchReason, /Skills 33\/40/);
   assert.match(match.matchReason, /Experience 20\/20/);
 });
 

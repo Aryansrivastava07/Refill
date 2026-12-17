@@ -19,7 +19,7 @@ export type AiProfile = Pick<
 
 export type AiJob = Pick<
   JobLead,
-  'id' | 'role' | 'company' | 'location' | 'workMode' | 'experienceLevel' | 'experienceText' | 'skills' | 'summary' | 'rawSourceText' | 'eligibility'
+  'id' | 'role' | 'company' | 'location' | 'workMode' | 'experienceLevel' | 'experienceText' | 'minYearsExp' | 'maxYearsExp' | 'skills' | 'summary' | 'rawSourceText' | 'eligibility'
 >;
 
 function candidateContext(profile: AiProfile) {
@@ -52,6 +52,8 @@ export async function jobMatchEvidence(
     workMode: job.workMode,
     experienceLevel: job.experienceLevel,
     experienceText: job.experienceText || null,
+    minYearsExp: job.minYearsExp ?? null,
+    maxYearsExp: job.maxYearsExp ?? null,
     skills: job.skills.slice(0, 20),
     eligibility: job.eligibility || null,
     description: (job.summary || job.rawSourceText || '').slice(0, 1200),

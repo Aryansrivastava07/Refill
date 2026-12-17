@@ -226,6 +226,7 @@ class WorkerDB:
                                 job.salary_min_lpa,
                                 job.salary_max_lpa,
                                 job.normalized_role,
+                                job.posted_at,
                                 existing_id,
                             )
                         )
@@ -266,7 +267,7 @@ class WorkerDB:
                                 job.recruiter_email,
                                 job.is_india_eligible,
                                 job.india_cities,
-                                job.posted_at or now,
+                                job.posted_at,
                                 now,
                                 now,
                                 now,
@@ -290,6 +291,7 @@ class WorkerDB:
                             "salaryMinLpa" = COALESCE("salaryMinLpa", %s),
                             "salaryMaxLpa" = COALESCE("salaryMaxLpa", %s),
                             "normalizedRole" = COALESCE("normalizedRole", %s),
+                            "postedAt" = COALESCE("postedAt", %s),
                             "linkStatus" = 'OPEN',
                             "updatedAt" = NOW()
                         WHERE id = %s
@@ -505,7 +507,7 @@ class WorkerDB:
                         job.experience_text, job.salary_min_lpa, job.salary_max_lpa, job.compensation,
                         job.skills, job.summary, job.raw_source_text, job.eligibility,
                         job.deadline, job.recruiter_email, job.is_india_eligible, job.india_cities,
-                        job.posted_at or now, now, now, vec_value,
+                        job.posted_at, now, now, vec_value,
                     ),
                 )
                 lead_id = cur.fetchone()[0]

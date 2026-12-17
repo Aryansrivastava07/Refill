@@ -30,27 +30,52 @@ async function upload(file: File) {
     reader.readAsDataURL(file)
   })
 }
-function TaskForm({ submit, label, busyLabel = 'Working…', children, done }: { submit: (form: FormData) => Promise<void>, label: string, busyLabel?: string, children?: ReactNode, done?: string }) {
-  const [busy, setBusy] = useState(false)
+type TaskFormProps = {
+  submit: (form: FormData) => Promise<void>
+  label: string
+  busyLabel?: string
+  children?: ReactNode
+  done?: string
+  remove?: { label: string, run: () => Promise<void> }
+}
+
+function TaskForm({ submit, label, busyLabel = 'Working…', children, done, remove }: TaskFormProps) {
+  const [busy, setBusy] = useState<'submit' | 'remove' | null>(null)
   const [error, setError] = useState('')
-  const [success, setSuccess] = useState(false)
+  const [success, setSuccess] = useState('')
   async function run(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
-    const data = new FormData(form)
-    setBusy(true); setError(''); setSuccess(false)
+    const removing = remove && (event.nativeEvent as SubmitEvent).submitter?.getAttribute('name') === 'remove'
+    setBusy(removing ? 'remove' : 'submit'); setError(''); setSuccess('')
     try {
-      await submit(data)
+      if (removing) await remove.run()
+      else await submit(new FormData(form))
       form.reset()
-      setSuccess(true)
-      if (done) showToast(done, 'success')
+      if (done && !removing) {
+        setSuccess(done)
+        showToast(done, 'success')
+      }
     } catch (e) {
       const msg = message(e)
       setError(msg)
       showToast(msg, 'error')
-    } finally { setBusy(false) }
+    } finally { setBusy(null) }
   }
-  return <form className="account-form" onSubmit={run}><fieldset disabled={busy}>{children}<button className="primary" type="submit">{busy && <Loader2 className="spin"/>}{busy ? busyLabel : label}</button></fieldset>{error && <p role="alert">{error}</p>}{success && done && <p role="status">{done}</p>}</form>
+  const submitButton = <button className="primary" type="submit">{busy === 'submit' ? <><Loader2 className="spin"/>{busyLabel}</> : label}</button>
+  return <form className="account-form" onSubmit={run}>
+    <fieldset disabled={busy !== null}>
+      {children}
+      {remove ? <div className="actions">
+        {submitButton}
+        <button className="btn-danger" name="remove" type="submit" formNoValidate>
+          {busy === 'remove' && <Loader2 className="spin"/>}{remove.label}
+        </button>
+      </div> : submitButton}
+    </fieldset>
+    {error && <p role="alert">{error}</p>}
+    {success && <p role="status">{success}</p>}
+  </form>
 }
 export function AuthForm({ enter, dark, onToggleDark }: { enter: (user: Account) => void; dark?: boolean; onToggleDark?: () => void }) {
   const [register, setRegister] = useState(false)
@@ -294,15 +319,21 @@ function Keys({ account, update }: { account: Account, update: (a: Account) => v
   return <article className="panel key-panel integration-card">
     <div className="integration-body">
       <h2>Gemini API key</h2>
-      <p>Your personal key is encrypted on the server with AES-256-GCM and takes precedence over the server <code>GEMINI_API_KEY</code> fallback when set.</p>
-      <p className="integration-status"><strong>{account.geminiKeyLast4 ? 'Using personal key ending in ' + account.geminiKeyLast4 + (account.serverAi ? ' (overrides workspace key)' : '') : account.serverAi ? 'Using workspace Gemini key' : 'No key connected'}</strong></p>
+      <p>Refill encrypts your personal key and uses it in place of the workspace key.</p>
+      <p className="integration-status"><strong>{account.geminiKeyLast4 ? 'Using personal key ending in ' + account.geminiKeyLast4 : account.serverAi ? 'Using workspace Gemini key' : 'No key connected'}</strong></p>
     </div>
     <div className="integration-foot">
-      <TaskForm label={account.geminiKeyLast4 ? 'Replace key' : 'Save key'} done="Key saved." submit={async data => {
+      <TaskForm label={account.geminiKeyLast4 ? 'Replace key' : 'Save key'} done="Key saved." remove={account.geminiKeyLast4 ? {
+        label: 'Remove key',
+        run: async () => {
+          await request('workspace/key', 'DELETE')
+          update({ ...account, geminiKeyLast4: null })
+          showToast('Key removed.', 'success')
+        },
+      } : undefined} submit={async data => {
         const result = await request<Pick<Account, 'geminiKeyLast4'>>('workspace/key', 'PUT', { key: data.get('key') })
         update({ ...account, ...result })
       }}><label>API key<input name="key" type="password" required minLength={16} maxLength={256} autoComplete="off"/></label></TaskForm>
-      {account.geminiKeyLast4 && <TaskForm label="Remove key" submit={async () => { await request('workspace/key', 'DELETE'); update({ ...account, geminiKeyLast4: null }) }}/>}
     </div>
   </article>
 }
@@ -311,12 +342,15 @@ const tabSubtitles: Record<string, string> = {
   picked: 'Your picks, ready for applications and recruiter outreach.',
   leads: 'Curated and captured jobs matching your resume and preferences.',
   applied: 'Jobs you have marked as applied, kept for follow-ups and interview prep.',
-  social: 'Jobs captured from Telegram, Instagram Reels, LinkedIn, and manual links.',
+  review: 'These jobs need more information before we can score them. Check the listing or update your profile.',
+  social: 'All your captures and saved roles, including jobs outside your current preferences.',
   profile: 'Your parsed resume powers match scores, outreach drafts, and tailored CVs.',
   integrations: 'Connect Telegram, your personal Gemini key, application resumes, and morning digest.',
 }
 export function Personal({ tab, dark, onToggleDark, session }: { tab: string; dark: boolean; onToggleDark: () => void; session: 'unknown' | 'guest' | 'member' }) {
-  const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning' : tab === 'social' ? 'workspace/leads?view=social' : tab === 'picked' ? 'workspace/leads?view=picked' : tab === 'applied' ? 'workspace/leads?view=applied' : 'workspace/leads'
+  const isLeadTab = ['queue', 'leads', 'social', 'review', 'picked', 'applied'].includes(tab)
+  const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning'
+    : isLeadTab && tab !== 'leads' ? 'workspace/leads?view=' + tab : 'workspace/leads'
   const [account, setAccount] = useState<Account | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [leads, setLeads] = useState<Lead[]>([])
@@ -358,7 +392,7 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
         const user = await request<Account>('auth/me')
         if (!active) return
         setAccount(user)
-        if (tab === 'profile' || tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'picked' || tab === 'applied') {
+        if (tab === 'profile' || isLeadTab) {
           const [prof, leadRows] = await Promise.all([
             request<Profile | null>('workspace/profile'),
             tab === 'profile' ? Promise.resolve(null) : request<Lead[]>(leadsPath),
@@ -404,7 +438,6 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
     }
   }
   const current = tabs.find(t => t.id === tab) || tabs[0]
-  const isLeadTab = tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'picked' || tab === 'applied'
   const signOut = account ? async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { showToast(message(e), 'error') } } : undefined
 
   if (!loading && !error && !account) {
@@ -438,10 +471,12 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
         <div className="stitch-page-head">
           <div>
             <div className="eyebrow">{account?.name || 'Personal'} workspace</div>
-            <h1>{tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1>
+            <h1>{tab === 'review' ? 'Needs review' : tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1>
             <p className="stitch-page-sub">{tabSubtitles[tab] || ''}</p>
           </div>
           {isLeadTab && <div className="toolbar-actions">
+            {(tab === 'leads' || tab === 'queue') && <a className="button" href="#account/review">Needs review</a>}
+            {tab === 'review' && <a className="button" href="#account/profile">Check profile</a>}
             {(tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
             {tab === 'applied' && leads.length > 0 && <button type="button" onClick={async () => {
               if (!window.confirm('Clear application history? Applied jobs will stay out of the queue.')) return
@@ -461,10 +496,10 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
         >
-          <LiveLeads picked={tab === 'picked'} key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id, status) => setLeads(old => old.map(l => l.jobLead.id === id ? { ...l, status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null } : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill} />
+          <LiveLeads review={tab === 'review'} picked={tab === 'picked'} key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id, status) => setLeads(old => old.map(l => l.jobLead.id === id ? { ...l, status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null } : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill} />
         </motion.div></>}
       </>}
-      {account && <ApplyBotWidget hasProfile={Boolean(profile?.parsedJson)} jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))} />}
+      {account && <ApplyBotWidget jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))} />}
     </main>
   </>
 }

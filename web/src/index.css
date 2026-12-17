@@ -426,7 +426,8 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 }
 .stitch-mobile-menu-btn { display: none; }
 .stitch-mobile-drawer {
-  overflow: hidden;
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
   padding: 12px 24px 18px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
@@ -852,6 +853,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 }
 .stitch-card-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -954,12 +956,12 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
   display: grid;
   gap: 10px;
 }
-.skills-popover-head { display: flex; align-items: center; gap: 6px; }
+.skills-popover-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .skills-search {
-  flex: 1 1 auto; display: flex; align-items: center; gap: 6px;
+  flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0;
   background: var(--surface-sub); border-radius: 10px; padding: 4px 10px; min-height: 34px;
 }
-.skills-search input { width: 100%; border: 0; background: transparent; color: var(--ink); font-size: 0.84rem; outline: none; }
+.skills-search input { width: 100%; min-width: 0; border: 0; background: transparent; color: var(--ink); font-size: 0.84rem; outline: none; }
 .skills-checkbox-list { max-height: 220px; overflow-y: auto; display: grid; gap: 2px; }
 .skill-check-item {
   display: flex; align-items: center; gap: 8px; padding: 6px 8px;
@@ -1004,8 +1006,9 @@ dialog::backdrop {
   background: rgba(17, 17, 19, 0.42);
   backdrop-filter: blur(5px);
 }
-.dialog-body { padding: 32px; display: grid; gap: 18px; }
-.dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.dialog-body { padding: 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; overflow-wrap: anywhere; }
+.dialog-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: nowrap; gap: 16px; }
+.dialog-close { flex-shrink: 0; }
 .dialog-title-wrap { display: grid; gap: 3px; min-width: 0; }
 .dialog-head h2 { font-size: 1.35rem; letter-spacing: -0.02em; font-weight: 600; }
 .dialog-subtitle { font-size: 0.875rem; color: var(--sub); }
@@ -1098,10 +1101,10 @@ dialog[open]:has(.modal-form, .site-apply-fallback) { max-width: min(640px, 94vw
 /* =========================================================
    SITEAPPLY & RESUME LIBRARY (Stitch Review Modal)
    ========================================================= */
-.stitch-resume-row { display: flex; align-items: flex-end; gap: 8px; }
-.stitch-resume-select-wrap { flex: 1 1 auto; display: grid; gap: 4px; min-width: 0; }
+.stitch-resume-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.stitch-resume-select-wrap { flex: 1 1 14rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 .stitch-resume-select-wrap select {
-  width: 100%; min-height: 38px; border-radius: 10px; border: 1px solid var(--line);
+  width: 100%; min-width: 0; text-overflow: ellipsis; min-height: 38px; border-radius: 10px; border: 1px solid var(--line);
   background: var(--surface); color: var(--ink); padding: 0 10px; font-size: 0.875rem;
 }
 .stitch-resume-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
@@ -1126,7 +1129,7 @@ dialog[open]:has(.modal-form, .site-apply-fallback) { max-width: min(640px, 94vw
 }
 .stitch-modal-footer-split { justify-content: space-between; }
 
-.modal-form { display: grid; gap: 14px; }
+.modal-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .modal-form label, .modal-channel-picker { display: grid; gap: 5px; font-weight: 500; font-size: 0.85rem; color: var(--sub); }
 .modal-form :is(input:not([type=file]), select, textarea), .modal-channel-picker select {
   width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 12px;
@@ -1272,10 +1275,23 @@ dialog[open]:has(.modal-form, .site-apply-fallback) { max-width: min(640px, 94vw
 .referral-links-row { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .integration-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
-.integration-card { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; }
+.integration-card { display: flex; flex-direction: column; gap: 16px; min-width: 0; overflow-wrap: anywhere; }
 .integration-body { display: grid; gap: 8px; }
-.integration-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
-.digest-form { display: grid; gap: 10px; justify-items: start; }
+.integration-body p { font-size: 0.9375rem; }
+.integration-foot { padding-top: 16px; border-top: 1px solid var(--line); }
+.integration-foot .stitch-subcard { background: none; padding: 0; border: 0; }
+.integration-foot select { background: var(--bg); }
+.integration-card button { max-width: 100%; white-space: normal; }
+.key-panel fieldset > button { justify-self: start; }
+.digest-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; font-size: 0.875rem; }
+.digest-toggle { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.digest-toggle input { width: 16px; height: 16px; accent-color: var(--ink); }
+.digest-time { display: grid; gap: 4px; font-size: 0.75rem; font-weight: 600; color: var(--sub); }
+.digest-time input { background: var(--bg); color: var(--ink); padding: 6px 10px; min-height: 40px; border: 1px solid var(--line); border-radius: 10px; font-size: 0.875rem; }
+.account-data { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; align-items: center; }
+.account-data details { grid-column: 1 / -1; padding-top: 16px; border-top: 1px solid var(--line); }
+.account-data summary { cursor: pointer; color: var(--red-fg); font-size: 0.875rem; }
+.account-data form { margin-top: 14px; max-width: 24rem; }
 .pairing-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
 .pairing-row label { display: grid; gap: 4px; flex: 1 1 14rem; font-weight: 500; font-size: 0.84rem; color: var(--sub); }
 .pairing-row input { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 0.55rem 0.75rem; background: var(--bg); color: var(--ink); }
@@ -1358,15 +1374,31 @@ dialog[open]:has(.modal-form, .site-apply-fallback) { max-width: min(640px, 94vw
    RESPONSIVE BREAKPOINTS
    ========================================================= */
 @media (max-width: 900px) {
+  .stitch-filter-bar { position: relative; }
+  .stitch-filter-bar .stitch-popover-anchor { position: static; }
+  .skills-popover, .stitch-filters-popover { width: min(320px, 100%); max-height: 65dvh; overflow-y: auto; z-index: 30; }
   .stitch-hero { grid-template-columns: 1fr; gap: 36px; }
   .stitch-stack-wrap { margin: 0 auto; }
   .stitch-workflow-grid { grid-template-columns: 1fr; }
   .stitch-leads-grid, .personal-leads { grid-template-columns: 1fr; }
-  .integration-grid { grid-template-columns: 1fr; }
+  .integration-grid { grid-template-columns: minmax(0, 1fr); }
   .stitch-landing-nav, .stitch-nav-bar, .stitch-user-wrap { display: none; }
   .stitch-mobile-menu-btn { display: inline-grid; }
 }
 @media (max-width: 650px) {
+  .dialog-body :is(button, .button) { white-space: normal; max-width: 100%; }
+  .dialog-body :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+  .stitch-lead-head { flex-wrap: wrap; gap: 10px; }
+  .stitch-lead-title { flex: 1 1 10rem; }
+  .stitch-score-col { flex-flow: row wrap; align-items: center; gap: 8px; }
+  .stitch-lead-head .company { width: 40px; height: 40px; }
+  .floating-bot-anchor { top: 14px; right: 104px; bottom: auto; }
+  .floating-bot-anchor .floating-bot-pill { padding: 0 12px; min-height: 36px; box-shadow: none; }
+  .floating-bot-drawer { position: fixed; top: 72px; right: 16px; width: min(25rem, 100% - 32px); max-height: calc(100dvh - 88px); }
+  .stitch-header:has(.stitch-mobile-menu-btn[aria-expanded=true]) + main .floating-bot-drawer { display: none; }
+  .integration-card { padding: 20px; border-radius: 20px; }
+  .account-data { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .account-data details { width: 100%; }
   .stitch-main, .workspace { padding: 20px 16px 64px; }
   .stitch-header-inner, .stitch-footer-inner { padding-inline: 16px; }
   .stitch-landing { padding: 32px 16px 56px; gap: 56px; }
@@ -1377,4 +1409,8 @@ dialog[open]:has(.modal-form, .site-apply-fallback) { max-width: min(640px, 94vw
   .stitch-filter-bar { padding: 8px; }
   .stitch-filter-search { flex-basis: 100%; }
   .nl-search-form, .chat-composer { flex-direction: column; align-items: stretch; }
+}
+@media (max-width: 360px) {
+  .floating-bot-anchor .floating-bot-pill { width: 36px; padding: 0; }
+  .floating-bot-pill span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }

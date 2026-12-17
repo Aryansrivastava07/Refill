@@ -4,10 +4,10 @@ import { decryptSecret } from './crypto.js';
 import { extract } from './gemini.js';
 import { callLightweightFallback } from './lightweightLlm.js';
 import { env } from '../config/env.js';
-import { classifyJobRegion, isExplicitForeignLocationQuery, selectIndiaPreferredMix } from './indiaPreference.js';
-import { curatedLimit, minimumMatch } from './morningQueue.js';
+import { classifyJobRegion } from './indiaPreference.js';
+import { availableForMatching, currentRecommendations, eligibleQueueItems, minimumMatch, morningSelection, regionalSelection } from './morningQueue.js';
 import { jobMatchEvidence } from './aiMatching.js';
-import { rank } from './matching.js';
+import { evaluateMatch } from './matching.js';
 export { rank } from './matching.js';
 export const draftSchema = z.object({
     coldEmailSubject: z.string().trim().min(1).max(200),
@@ -166,39 +166,29 @@ export async function generateOutreachDraft(key, candidateName, profile, job) {
     return { coldEmailSubject, coldEmailBody, referralDmBody };
 }
 const leadsSyncLimit = 25;
-async function findPgVectorGlobalShortlist(userId, indiaOnly) {
-    try {
-        const profileVecRows = await prisma.$queryRaw `
-      SELECT embedding::text AS vec
-      FROM "CandidateProfile"
-      WHERE "userId" = ${userId} AND embedding IS NOT NULL
-      LIMIT 1
-    `;
-        const vec = profileVecRows[0]?.vec;
-        if (!vec)
-            return null;
-        const rows = await prisma.$queryRaw `
-      SELECT
-        j.id,
-        (1 - (j.embedding <=> ${vec}::vector)) AS vector_score
-      FROM "JobLead" j
-      WHERE j."ownerId" IS NULL
-        AND NOT j."discoveryExcluded"
-        AND j."linkStatus" = 'OPEN'::"LinkStatus"
-        AND j.embedding IS NOT NULL
-        AND (${indiaOnly}::boolean = false OR j."isIndiaEligible" = true)
-        AND (j."postedAt" IS NULL OR j."postedAt" >= NOW() - INTERVAL '30 days')
-      ORDER BY j.embedding <=> ${vec}::vector ASC
-      LIMIT 100
-    `;
-        if (!rows.length)
-            return null;
-        return new Map(rows.map(r => [r.id, Number(r.vector_score) || 0]));
+// Vector similarity only breaks ties between jobs that already passed the hard checks.
+async function trimGroup(group, userId) {
+    group.sort((a, b) => b.matchScore - a.matchScore);
+    if (group.length <= leadsSyncLimit)
+        return;
+    const cutoff = group[leadsSyncLimit - 1].matchScore;
+    if (group[leadsSyncLimit].matchScore === cutoff) {
+        const ids = group.filter(entry => entry.matchScore === cutoff).map(entry => entry.job.id);
+        try {
+            const rows = await prisma.$queryRaw `
+        SELECT j.id, 1 - (j.embedding <=> p.embedding) AS similarity
+        FROM "JobLead" j JOIN "CandidateProfile" p ON p."userId" = ${userId}
+        WHERE j.id = ANY(${ids}::text[]) AND j.embedding IS NOT NULL AND p.embedding IS NOT NULL
+      `;
+            const similarity = new Map(rows.map(row => [row.id, Number(row.similarity) || 0]));
+            group.sort((a, b) => b.matchScore - a.matchScore ||
+                (similarity.get(b.job.id) ?? 0) - (similarity.get(a.job.id) ?? 0));
+        }
+        catch {
+            // Freshest imports win ties when the optional vector extension is unavailable.
+        }
     }
-    catch (err) {
-        console.warn('[queue:pgvector]', err instanceof Error ? err.message : 'fallback to deterministic ranking');
-        return null;
-    }
+    group.splice(leadsSyncLimit);
 }
 export async function syncUserQueue(userId, options = {}) {
     const user = await prisma.user.findUnique({
@@ -210,24 +200,15 @@ export async function syncUserQueue(userId, options = {}) {
     const existing = await prisma.queueItem.findMany({ where: { userId }, include: { jobLead: true } });
     const byLead = new Map(existing.map(i => [i.jobLeadId, i]));
     const rankProfile = candidateForRank(user.profile);
-    const foreignRequested = user.profile?.location
-        ? isExplicitForeignLocationQuery([user.profile.location.toLowerCase()])
-        : false;
-    const vectorShortlist = user.profile
-        ? await findPgVectorGlobalShortlist(userId, !foreignRequested)
-        : null;
+    const now = new Date();
     const openWhere = { ownerId: null, discoveryExcluded: false, linkStatus: 'OPEN',
-        OR: [{ deadline: null }, { deadline: { gt: new Date() } }] };
-    const staleForeignIds = foreignRequested
-        ? []
-        : existing
-            .filter(item => item.jobLead.ownerId === null && item.status === 'QUEUED' && classifyJobRegion(item.jobLead) === 'FOREIGN')
-            .map(item => item.id);
-    const staleForeignSet = new Set(staleForeignIds);
+        OR: [{ deadline: null }, { deadline: { gt: now } }] };
     const scoredExisting = existing
-        .filter(item => !staleForeignSet.has(item.id) && (item.jobLead.ownerId === userId || item.status === 'QUEUED'))
-        .map(item => ({ item, job: item.jobLead, ...rank(item.jobLead, rankProfile) }));
+        .filter(item => item.status === 'QUEUED' && !item.emailDispatch && availableForMatching(item.jobLead, now))
+        .map(item => ({ item, job: item.jobLead, ...evaluateMatch(item.jobLead, rankProfile, now) }));
     const groups = new Map();
+    const review = [];
+    const reviewSlots = Math.max(0, leadsSyncLimit - scoredExisting.filter(entry => entry.decision === 'review' && entry.job.ownerId === null).length);
     let cursor;
     do {
         const batch = await prisma.jobLead.findMany({
@@ -235,30 +216,30 @@ export async function syncUserQueue(userId, options = {}) {
             ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         });
         for (const job of batch) {
-            if (byLead.has(job.id))
+            if (byLead.has(job.id) || !availableForMatching(job, now))
+                continue;
+            const { decision, matchScore, matchReason } = evaluateMatch(job, rankProfile, now);
+            if (decision === 'review' && rankProfile?.targetRoles.length && review.length < reviewSlots) {
+                review.push({ job, matchScore, matchReason });
+            }
+            if (decision !== 'eligible' || matchScore < minimumMatch)
                 continue;
             const region = classifyJobRegion(job);
-            if (!foreignRequested && region === 'FOREIGN')
-                continue;
-            const fit = rank(job, rankProfile);
-            if (fit.matchScore < minimumMatch)
-                continue;
             const group = groups.get(region) || [];
-            group.push({ job, ...fit });
+            group.push({ job, matchScore, matchReason });
             groups.set(region, group);
         }
-        for (const group of groups.values()) {
-            group.sort((a, b) => b.matchScore - a.matchScore ||
-                (vectorShortlist?.get(b.job.id) ?? 0) - (vectorShortlist?.get(a.job.id) ?? 0));
-            group.splice(leadsSyncLimit);
-        }
+        for (const group of groups.values())
+            await trimGroup(group, userId);
         cursor = batch.length === 400 ? batch[batch.length - 1].id : undefined;
     } while (cursor);
     const scoredNewGlobal = [...groups.values()].flat().sort((a, b) => b.matchScore - a.matchScore);
+    const eligibleNewGlobal = regionalSelection(scoredNewGlobal, rankProfile, leadsSyncLimit);
     const key = options.skipAi ? '' : resolveKey(user.geminiApiKeyEnc);
     if (key && user.profile) {
-        const top = [...scoredExisting, ...scoredNewGlobal].filter(entry => entry.matchScore >= minimumMatch)
-            .sort((a, b) => b.matchScore - a.matchScore).slice(0, 12);
+        const survivors = [...scoredExisting.filter(entry => entry.decision === 'eligible' && entry.matchScore >= minimumMatch), ...eligibleNewGlobal]
+            .sort((a, b) => b.matchScore - a.matchScore);
+        const top = regionalSelection(survivors, rankProfile).slice(0, 12);
         const evidence = await jobMatchEvidence(key, user.profile, top.map(entry => entry.job));
         for (const entry of top) {
             const detail = evidence.get(entry.job.id);
@@ -266,9 +247,7 @@ export async function syncUserQueue(userId, options = {}) {
                 entry.matchReason += '\n' + detail;
         }
     }
-    const updates = staleForeignIds.length
-        ? [prisma.queueItem.deleteMany({ where: { id: { in: staleForeignIds }, status: 'QUEUED' } })]
-        : [];
+    const updates = [];
     for (const entry of scoredExisting) {
         const refined = { matchScore: entry.matchScore, matchReason: entry.matchReason };
         if (entry.item.matchScore !== refined.matchScore || entry.item.matchReason !== refined.matchReason) {
@@ -276,15 +255,10 @@ export async function syncUserQueue(userId, options = {}) {
         }
     }
     const name = user.profile?.fullName || user.name;
-    const matchedNewGlobal = scoredNewGlobal
-        .filter(entry => entry.matchScore >= minimumMatch);
-    const eligibleNewGlobal = foreignRequested
-        ? matchedNewGlobal.slice(0, leadsSyncLimit)
-        : selectIndiaPreferredMix(matchedNewGlobal.filter(entry => classifyJobRegion(entry.job) !== 'FOREIGN'), entry => classifyJobRegion(entry.job), { limit: leadsSyncLimit, targetIndiaRatio: env.INDIA_PREFERENCE_RATIO, allowGlobalFallbackWhenEmpty: true });
-    for (const { job, ...match } of eligibleNewGlobal) {
+    for (const { job, ...match } of [...eligibleNewGlobal, ...review]) {
         updates.push(prisma.queueItem.upsert({
             where: { userId_jobLeadId: { userId, jobLeadId: job.id } },
-            create: { userId, jobLeadId: job.id, ...match, ...basicDraft(job, name) },
+            create: { userId, jobLeadId: job.id, ...match, ...(match.matchScore >= minimumMatch ? basicDraft(job, name) : {}) },
             update: match,
         }));
     }
@@ -298,20 +272,17 @@ export async function prepareQueues() {
         const key = resolveKey(user.geminiApiKeyEnc);
         if (!key)
             continue;
+        const now = new Date();
         const queued = await prisma.queueItem.findMany({
-            where: { userId: user.id, status: 'QUEUED', matchScore: { gte: minimumMatch }, jobLead: { linkStatus: { not: 'EXPIRED' } } },
+            where: eligibleQueueItems(user.id, now),
             include: { jobLead: true }, orderBy: { matchScore: 'desc' },
         });
-        let aiDraftsUsed = 0;
-        for (const item of queued) {
+        const matches = currentRecommendations(queued, candidateForRank(user.profile), now);
+        for (const item of morningSelection(matches).slice(0, 12)) {
             const job = item.jobLead;
-            if (!job.ownerId && aiDraftsUsed >= curatedLimit)
-                continue;
             const fallback = basicDraft(job, user.profile?.fullName || user.name);
             if (item.coldEmailBody && item.coldEmailBody !== fallback.coldEmailBody)
                 continue;
-            if (!job.ownerId)
-                aiDraftsUsed++;
             try {
                 const draft = await generateOutreachDraft(key, user.name, user.profile, job);
                 await prisma.queueItem.updateMany({ where: { id: item.id, status: 'QUEUED' }, data: draft });

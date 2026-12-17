@@ -57,8 +57,27 @@ export function Connections() {
       </div>
     </article>
 
-    <ResumeLibrary/>
-    <article className="panel modal-form"><h2>Account data</h2>
+    <article className="panel integration-card">
+      <div className="integration-body">
+        <h2>Application resumes</h2>
+        <p>Save up to five PDFs and choose one for each application. Each file can be up to 4 MB.</p>
+      </div>
+      <div className="integration-foot"><ResumeLibrary /></div>
+    </article>
+
+    <article className="panel integration-card">
+      <div className="integration-body">
+        <h2>Morning digest</h2>
+        <p>Telegram delivers your top queued roles on the first scheduled check after your chosen time.</p>
+      </div>
+      <form className="integration-foot digest-form" key={settings.digestTimeIst + settings.digestEnabled} onSubmit={e => { e.preventDefault(); const data = new FormData(e.currentTarget); void run(async () => { await request(path + '/digest', 'PUT', { digestEnabled: data.has('enabled'), digestTimeIst: data.get('time') }); showToast('Digest preferences saved.', 'success') }) }}>
+        <label className="digest-toggle"><input type="checkbox" name="enabled" defaultChecked={settings.digestEnabled}/> Enable digest</label>
+        <label className="digest-time">Delivery time (IST)<input type="time" name="time" defaultValue={settings.digestTimeIst} required/></label>
+        <button type="submit" className="primary" disabled={pending}>{pending && <Loader2 className="spin"/>}Save preferences</button>
+      </form>
+    </article>
+
+    <article className="panel integration-card account-data"><h2>Account data</h2>
       <button disabled={pending} onClick={()=>run(async()=>{
         const data=await request('auth/export')
         const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
@@ -68,19 +87,7 @@ export function Connections() {
         e.preventDefault();const password=new FormData(e.currentTarget).get('password')
         if(!window.confirm('Permanently delete your Refill account, resumes and applications?'))return
         setPending(true);try{await request('auth/account','DELETE',{password});location.hash='';location.reload()}catch(e){showToast((e as Error).message,'error')}finally{setPending(false)}
-      }}><label>Confirm password<input required type="password" name="password" autoComplete="current-password"/></label><button disabled={pending}>Permanently delete account</button></form></details>
-    </article>
-
-    <article className="panel integration-card">
-      <div className="integration-body">
-        <h2>Morning digest</h2>
-        <p>Telegram delivers your top queued roles on the first scheduled check after your chosen time.</p>
-      </div>
-      <form className="integration-foot digest-form" key={settings.digestTimeIst + settings.digestEnabled} onSubmit={e => { e.preventDefault(); const data = new FormData(e.currentTarget); void run(async () => { await request(path + '/digest', 'PUT', { digestEnabled: data.has('enabled'), digestTimeIst: data.get('time') }); showToast('Digest preferences saved.', 'success') }) }}>
-        <label><input type="checkbox" name="enabled" defaultChecked={settings.digestEnabled}/> Enable digest</label>
-        <label>Delivery time (IST)<input type="time" name="time" defaultValue={settings.digestTimeIst} required/></label>
-        <button type="submit" className="primary" disabled={pending}>{pending && <Loader2 className="spin"/>}Save preferences</button>
-      </form>
+      }}><label>Confirm password<input required type="password" name="password" autoComplete="current-password"/></label><button className="btn-danger" disabled={pending}>Permanently delete account</button></form></details>
     </article>
   </>
 }

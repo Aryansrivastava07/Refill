@@ -1,5 +1,5 @@
 import { classifyJobRegion, isExplicitForeignLocationQuery } from './indiaPreference.js';
-const weights = { skills: 50, role: 30, experience: 20 };
+const weights = { skills: 40, role: 30, experience: 20, freshness: 10 };
 const aliases = {
     reactjs: 'react',
     nodejs: 'node',
@@ -77,22 +77,22 @@ function roleFit(target, title, context, allowAdjacent) {
         return 0;
     if (desired && actual) {
         if (desired === actual)
-            return weights.role;
-        return allowAdjacent && (desired === 'fullstack' || actual === 'fullstack') ? 15 : 0;
+            return 1;
+        return allowAdjacent && (desired === 'fullstack' || actual === 'fullstack') ? 0.5 : 0;
     }
     const wanted = roleWords(target);
     const words = roleWords(title);
     if (!wanted.size || !words.size)
         return 0;
     if ([...wanted].every(w => words.has(w)) && wanted.size === words.size)
-        return weights.role;
+        return 1;
     if (desired && !actual && /^(?:software |web |application )?(?:developer|engineer)$/i.test(title.trim())) {
-        return family(context) === desired ? 20 : 0;
+        return family(context) === desired ? 2 / 3 : 0;
     }
     const specific = [...wanted].filter(w => !genericRoleWords.has(w));
     if (!specific.length || !specific.every(w => words.has(w)))
         return 0;
-    return Math.round(weights.role * wanted.size / new Set([...wanted, ...words]).size);
+    return wanted.size / new Set([...wanted, ...words]).size;
 }
 const levelOrder = {
     INTERN: 0,
@@ -113,11 +113,13 @@ function cleanDescription(raw) {
 // A preferred qualification and a duration such as "3-year contract" are not eligibility bounds.
 export function experienceBounds(job) {
     const parse = (text, dedicated) => {
-        for (const line of text.split(/[\n;!?]|(?<!\d)\.\s+/)) {
-            if (/\b(?:preferred|nice[- ]to[- ]have|bonus|ideally)\b/i.test(line))
+        const clean = text.replace(/&(?:ndash|mdash);/gi, '-').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+            .replace(/<\/?(?:p|div|br|li)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ');
+        for (const line of clean.split(/[\n;!?]|(?<!\d)\.\s+|,\s+(?=\D*\d)/)) {
+            if (/\b(?:preferred|nice[- ]to[- ]have|bonus|ideally|optional)\b/i.test(line))
                 continue;
-            const m = line.match(/\b(?:(up to|at most|maximum(?: of)?|no more than|at least|minimum(?: of)?)\s+)?(\d+(?:\.\d+)?)(?:\s*(?:[-\u2013\u2014]|to)\s*(\d+(?:\.\d+)?))?(\+)?\s*(?:years?|yrs?)\b/i);
-            if (!m || (!dedicated && !/experience|\bexp\b|\brequir(?:e[ds]?|ing)\b/i.test(line)))
+            const m = line.match(/\b(?:(up to|at most|maximum(?: of)?|no more than|at least|minimum(?: of)?)\s+)?(\d+(?:\.\d+)?)(?:\s*(?:[-\u2013\u2014]|to)\s*(\d+(?:\.\d+)?))?\s*(\+)?\s*(years?|yrs?|yoe)\b(?!\s+(?:contract|degree|programme?|warranty|ago)\b)/i);
+            if (!m || (!dedicated && !/experience|\b(?:exp|yoe)\b|\brequir(?:e[ds]?|ing)\b/i.test(line)))
                 continue;
             const n = Number(m[2]);
             if (/^(up to|at most|maximum|no more)/i.test(m[1] || ''))
@@ -126,39 +128,39 @@ export function experienceBounds(job) {
         }
         return null;
     };
-    if (job.minYearsExp != null || job.maxYearsExp != null) {
-        return { min: job.minYearsExp ?? null, max: job.maxYearsExp ?? null };
-    }
-    return parse(job.experienceText || '', true)
-        ?? parse(job.role, true)
-        ?? parse([job.eligibility, job.rawSourceText || job.summary].filter(Boolean).join('\n')
-            .replace(/&(?:ndash|mdash);/gi, '-').replace(/<\/?(?:p|div|br|li)\b[^>]*>/gi, '\n'), false)
-        ?? { min: null, max: null };
+    // A stale extracted value cannot relax an explicit requirement in the listing.
+    const explicit = parse(job.experienceText || '', true) ?? parse(job.role, true);
+    const source = parse([job.eligibility, job.rawSourceText, job.summary].filter(Boolean).join('\n'), false);
+    const minima = [job.minYearsExp, explicit?.min, source?.min].filter((v) => v != null);
+    return { min: minima.length ? Math.max(...minima) : null, max: job.maxYearsExp ?? explicit?.max ?? source?.max ?? null };
 }
-export function rank(job, profile) {
-    if (!profile) {
-        return {
-            matchScore: 0,
-            matchReason: 'Add your resume and target roles in Profile & Resume to score matches.',
-        };
-    }
+function postingFreshness(postedAt, now) {
+    const days = postedAt ? Math.floor((now.getTime() - new Date(postedAt).getTime()) / 86_400_000) : NaN;
+    if (!Number.isFinite(days) || days < 0)
+        return { points: 0, note: 'Posting date unverified.' };
+    const points = days <= 3 ? weights.freshness : days <= 7 ? 7 : days <= 14 ? 4 : days <= 30 ? 2 : 0;
+    return { points, note: days === 0 ? 'Posted today.' : 'Posted ' + days + (days === 1 ? ' day ago.' : ' days ago.') };
+}
+export function evaluateMatch(job, profile, now = new Date()) {
+    const reject = (matchReason) => ({ decision: 'excluded', matchScore: 0, matchReason });
+    const review = (matchReason) => ({ decision: 'review', matchScore: 0, matchReason });
+    if (!profile)
+        return review('Add your resume and target roles in Profile to check eligibility.');
     const description = cleanDescription(job.rawSourceText || job.summary || '');
     const best = profile.targetRoles.map(target => ({
-        target, points: roleFit(target, job.role, description, profile.allowAdjacentRoles === true),
-    })).sort((a, b) => b.points - a.points)[0];
-    const rolePoints = best?.points ?? 0;
-    const reject = (reason) => ({ matchScore: 0, matchReason: reason });
-    if (best && !rolePoints)
+        target, fit: roleFit(target, job.role, description, profile.allowAdjacentRoles === true),
+    })).sort((a, b) => b.fit - a.fit)[0];
+    if (best && !best.fit)
         return reject('Outside target roles: ' + job.role);
-    if (job.workMode === 'REMOTE' && !isExplicitForeignLocationQuery([profile.location || '']) &&
+    if (!isExplicitForeignLocationQuery([profile.location || '']) &&
         (job.isIndiaEligible === false || classifyJobRegion(job) === 'FOREIGN')) {
-        return reject('Remote location outside the accepted region.');
+        return reject('Location outside the accepted region.');
     }
     const modes = (profile.workModes || []).filter(mode => mode !== 'UNKNOWN');
-    if (modes.length && !modes.includes(job.workMode || 'UNKNOWN')) {
+    if (modes.length && job.workMode && job.workMode !== 'UNKNOWN' && !modes.includes(job.workMode)) {
         return reject('Work mode: ' + (job.workMode || 'Unspecified') + '. Accepted: ' + modes.join(', '));
     }
-    if (profile.onsiteCities?.length && job.workMode !== 'REMOTE') {
+    if (profile.onsiteCities?.length && (job.workMode === 'ONSITE' || job.workMode === 'HYBRID')) {
         const normalize = (s) => ' ' + s.toLowerCase().replace(/\bbangalore\b/g, 'bengaluru')
             .replace(/\bgurgaon\b/g, 'gurugram').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
         if (!profile.onsiteCities.some(city => normalize(job.location || '').includes(normalize(city)))) {
@@ -174,6 +176,39 @@ export function rank(job, profile) {
     if (years != null && bounds.max != null && years > bounds.max + 2) {
         return reject('Maximum ' + bounds.max + ' years. You have ' + years + '.');
     }
+    const title = job.role;
+    const level = /\b(staff|principal|distinguished)\b/i.test(title) ? 'STAFF'
+        : /\b(senior|sr|lead|sde[ -]?(?:iii|3))\b/i.test(title) ? 'SENIOR'
+            : /\b(junior|jr|sde[ -]?(?:i|1))\b/i.test(title) ? 'JUNIOR'
+                : /\b(intern|internship)\b/i.test(title) ? 'INTERN'
+                    : /\b(freshers?|entry[ -]level|new grad)\b/i.test(title) ? 'FRESHER'
+                        : /\b(mid[ -]level|sde[ -]?(?:ii|2))\b/i.test(title) ? 'MID'
+                            : job.experienceLevel;
+    const candidateLevel = levelOrder[profile.experienceLevel] ??
+        (years == null ? undefined : years === 0 ? 1 : years <= 2 ? 2 : years <= 5 ? 3 : 4);
+    const junior = (years != null && years <= 2) || (candidateLevel != null && candidateLevel <= levelOrder.JUNIOR);
+    if (bounds.min == null && junior && (level === 'SENIOR' || level === 'STAFF')) {
+        return reject('Seniority mismatch: ' + title + ' requires a senior or staff candidate.');
+    }
+    if (!best)
+        return review('Add a target role in Profile to check this job.');
+    if (modes.length && (!job.workMode || job.workMode === 'UNKNOWN'))
+        return review('Confirm the work mode with the employer.');
+    if (bounds.min != null && bounds.max != null && bounds.min > bounds.max)
+        return review('The experience range is inconsistent.');
+    if (bounds.min != null || bounds.max != null) {
+        if (years == null)
+            return review('Add your years of experience in Profile to check this requirement.');
+    }
+    else {
+        if (levelOrder[level] == null)
+            return review('The employer did not specify the required experience.');
+        if (candidateLevel == null)
+            return review('Add your experience level in Profile.');
+        if (levelOrder[level] > candidateLevel)
+            return review('Confirm the minimum experience for this ' + level.toLowerCase() + ' role.');
+    }
+    const rolePoints = Math.round(weights.role * best.fit);
     const listed = new Map(job.skills.filter(s => s.trim()).map(s => [skillKey(s), s.trim()]));
     if (!listed.size) {
         const known = description.match(skillScanRegex) || [];
@@ -216,29 +251,17 @@ export function rank(job, profile) {
         }
     }
     const skillPoints = listed.size ? Math.round((weights.skills * skillScoreCredits) / skillWeight) : 0;
-    const titleLevel = job.role.match(/\b(senior|sr|junior|jr|intern|fresher|mid[- ]level)\b/i)?.[0].toLowerCase();
-    const levels = {
-        senior: 'SENIOR',
-        sr: 'SENIOR',
-        junior: 'JUNIOR',
-        jr: 'JUNIOR',
-        intern: 'INTERN',
-        fresher: 'FRESHER',
-        'mid-level': 'MID',
-        'mid level': 'MID',
-    };
-    const level = job.experienceLevel && job.experienceLevel !== 'UNKNOWN' ? job.experienceLevel : levels[titleLevel || ''];
     let expPoints = 0;
     let experience = 'Employer did not specify experience.';
     if (bounds.min != null || bounds.max != null) {
         const range = bounds.min == null ? 'up to ' + bounds.max : bounds.max == null ? bounds.min + '+' : bounds.min + '-' + bounds.max;
         experience = 'Listing: ' + range + ' years. Profile: ' + (years ?? 'unspecified') + '.';
-        expPoints = years == null ? 5 : gap > 0 ? 10 : bounds.max != null && years > bounds.max ? 14 : weights.experience;
+        expPoints = gap > 0 ? 10 : bounds.max != null && years != null && years > bounds.max ? 14 : weights.experience;
         if (gap > 0)
             experience = 'Stretch role: Requires ' + bounds.min + ' years. You have ' + years + '.';
     }
     else if (level) {
-        const candRank = levelOrder[profile.experienceLevel];
+        const candRank = candidateLevel;
         const jobRank = levelOrder[level];
         if (candRank !== undefined && jobRank !== undefined) {
             const diff = Math.abs(candRank - jobRank);
@@ -246,10 +269,8 @@ export function rank(job, profile) {
         }
         experience = `Listing: ${level.toLowerCase()}. Profile: ${profile.experienceLevel?.toLowerCase() || 'unspecified'}.`;
     }
-    else if (skillPoints > 0 || rolePoints > 0) {
-        expPoints = 10;
-    }
-    const total = skillPoints + rolePoints + expPoints;
+    const freshness = postingFreshness(job.postedAt, now);
+    const total = skillPoints + rolePoints + expPoints + freshness.points;
     const skillSummary = listed.size
         ? `Matched ${matched.length}/${listed.size}: ${matched.join(', ') || 'none'}.${adjacent.length ? ' Related: ' + adjacent.join(', ') + '.' : ''}${missing.length ? ' Missing: ' + missing.join(', ') + '.' : ''}`
         : 'No listed skills identified.';
@@ -257,6 +278,12 @@ export function rank(job, profile) {
         `Skills ${skillPoints}/${weights.skills}. ${skillSummary}`,
         `Role ${rolePoints}/${weights.role}. ${rolePoints ? best.target + ' compared with ' + job.role : 'No matching target role for ' + job.role}.`,
         `Experience ${expPoints}/${weights.experience}. ${experience}`,
+        `Freshness ${freshness.points}/${weights.freshness}. ${freshness.note}`,
     ];
-    return { matchScore: Math.max(0, Math.min(100, total)), matchReason: reasons.join('\n') };
+    return { decision: 'eligible', stretch: gap > 0, matchScore: total, matchReason: reasons.join('\n') };
+}
+// Only these two fields are persisted on QueueItem. Eligibility is rechecked at read time.
+export function rank(job, profile, now = new Date()) {
+    const { matchScore, matchReason } = evaluateMatch(job, profile, now);
+    return { matchScore, matchReason };
 }
