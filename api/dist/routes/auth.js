@@ -27,6 +27,7 @@ export const requireUser = handle(async (req, res, next) => {
     if (!session || session.expiresAt <= new Date())
         throw new HttpError(401, 'Sign in to open your workspace.');
     res.locals.user = session.user;
+    res.locals.sessionHash = session.tokenHash;
     next();
 });
 export async function optionalGeminiKey(req) {

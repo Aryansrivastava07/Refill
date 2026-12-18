@@ -1,92 +1,78 @@
 const el = id => document.getElementById(id);
-
-async function sync(connection) {
-  const api = new URL(connection);
-  const token = api.hash.slice(1);
-  if (
-    !/^[a-f0-9]{64}$/.test(token) ||
-    api.pathname !== '/' ||
-    api.search ||
-    api.username ||
-    api.password ||
-    !(api.protocol === 'https:' || (api.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(api.hostname)))
-  ) {
-    throw Error('Paste the pairing string from Refill Integrations.');
-  }
-  const response = await fetch(api.origin + '/api/extension/profile', {
-    headers: { Authorization: 'Bearer ' + token },
-    credentials: 'omit',
-    redirect: 'error',
-    cache: 'no-store',
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!response.ok) throw Error(response.status === 404 ? 'Parse your resume in Refill first.' : 'Check the connection or generate a new pairing string.');
-  return response.json();
-}
+const originPattern = origin => new URL(origin).protocol + '//' + new URL(origin).hostname + '/*';
 
 async function display() {
-  await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
-  const { connection } = await chrome.storage.local.get('connection');
-  el('apply').hidden = el('bot').hidden = el('fill').hidden = el('disconnect').hidden = !connection;
-  el('pair').hidden = !!connection;
+  const { device } = await chrome.storage.local.get('device');
+  el('pair').hidden = !!device;
+  el('tools').hidden = !device;
 }
 
-async function perform(fn) {
-  const buttons = [...document.querySelectorAll('button')];
-  buttons.forEach(b => (b.disabled = true));
-  try {
-    el('status').textContent = await fn();
+async function perform(action) {
+  const buttons = document.querySelectorAll('button');
+  buttons.forEach(button => button.disabled = true);
+  el('status').textContent = 'Working…';
+  try { el('status').textContent = await action(); }
+  catch (error) { el('status').textContent = error.message; }
+  finally {
+    buttons.forEach(button => button.disabled = false);
     await display();
-  } catch (e) {
-    el('status').textContent = e.message || 'Unable to sync profile.';
-  } finally {
-    buttons.forEach(b => (b.disabled = false));
   }
 }
 
-el('pair').onsubmit = e => {
-  e.preventDefault();
+el('pair').onsubmit = event => {
+  event.preventDefault();
   perform(async () => {
-    const connection = el('connection').value.trim();
-    await sync(connection);
-    await chrome.storage.local.set({ connection });
+    const input = el('connection').value.trim();
+    if (!URL.canParse(input)) throw Error('Copy a new pairing code from Refill.');
+    const api = new URL(input);
+    const code = api.hash.slice(1);
+    const local = api.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(api.hostname);
+    if (!/^\d{13}\.[a-f0-9]{64}$/.test(code) || api.pathname !== '/' || api.search || api.username ||
+        api.password || !(api.protocol === 'https:' || local)) throw Error('Copy a new pairing code from Refill.');
+    const allowed = await chrome.permissions.request({ origins: [originPattern(api.origin)] });
+    if (!allowed) throw Error('Allow access to your Refill server to connect.');
+    const response = await fetch(api.origin + '/api/extension/pair', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !/^[a-f0-9]{64}$/.test(data?.token || '')) throw Error(data?.error || 'Pairing failed. Check the server and code.');
+    await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    await chrome.storage.local.set({ device: { origin: api.origin, token: data.token } });
     el('connection').value = '';
-    return 'Profile connected. Floating bot ready on supported job forms.';
+    return 'Connected. Open an application and click Refill.';
   });
 };
 
-el('disconnect').onclick = () =>
-  perform(async () => {
-    await chrome.storage.local.remove('connection');
-    return 'Disconnected.';
-  });
-
-async function applyOrFill(submit) {
-  perform(async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id || !tab.url) throw Error('Open a supported application page first.');
-    const { connection } = await chrome.storage.local.get('connection');
-    const profile = await sync(connection);
-    const result = await chrome.tabs.sendMessage(tab.id, { type: submit ? 'REFILL_SUBMIT' : 'REFILL_FILL', profile }, { frameId: 0 }).catch(() => {
-      throw Error('Refresh this job application tab and try again.');
-    });
-    return result.message || (result.count + ' empty fields filled. Review before submitting.');
-  });
-
+async function call(type) {
+  const result = await chrome.runtime.sendMessage({ type });
+  if (!result?.ok) throw Error(result?.error || 'Reopen the extension and try again.');
+  return result.data;
 }
-el('fill').onclick = () => applyOrFill(false);
-el('apply').onclick = () => applyOrFill(true);
 
-el('bot').onclick = () =>
-  perform(async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id || !tab.url) throw Error('Open a job application page first.');
-    const result = await chrome.tabs.sendMessage(tab.id, { type: 'REFILL_TOGGLE_BOT' }, { frameId: 0 }).catch(() => {
-      throw Error('Open a supported job site tab (or refresh the page) and try again.');
-    });
-    return `Floating assistant opened (${result.fields} fields scanned).`;
-  });
-
-display().catch(() => {
-  el('status').textContent = 'Unable to access extension storage.';
+el('disconnect').onclick = () => perform(async () => {
+  const { device } = await chrome.storage.local.get('device');
+  let message = 'Disconnected.';
+  try { await call('disconnect'); }
+  catch { message = 'Removed locally. Revoke access in Refill → Extension too.'; }
+  await chrome.storage.local.remove('device');
+  if (device) await chrome.permissions.remove({ origins: [originPattern(device.origin)] });
+  return message;
 });
+
+async function runOnForm(fill) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || !/^https:\/\//.test(tab.url || '') && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(tab.url || '')) {
+    throw Error('Open an HTTPS job application page first.');
+  }
+  const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] })
+    .catch(() => { throw Error('Open the employer’s application form in its own tab and try again.'); });
+  const message = fill ? { type: 'REFILL_FILL', profile: await call('profile') } : { type: 'REFILL_TOGGLE_BOT' };
+  const result = await chrome.tabs.sendMessage(tab.id, message, { documentId: frame.documentId });
+  if (!fill) return 'Assistant opened. Choose a question or type one.';
+  return result.count ? result.count + ' empty fields filled. Review before submitting.' : 'No empty contact fields found. Open the form directly if it is embedded.';
+}
+
+el('fill').onclick = () => perform(() => runOnForm(true));
+el('bot').onclick = () => perform(() => runOnForm(false));
+display();

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Privacy policy | Refill</title>
 <style>body{max-width:46rem;margin:auto;padding:2rem 1.25rem 5rem;font:1rem/1.65 system-ui;color:#2b2b2b;background:#fbfbfb}h1,h2{line-height:1.2}h2{margin-top:2rem}a{color:#4a4a4a}</style></head>
-<body><main><a href="/">Refill home</a><h1>Privacy policy</h1><p>Updated 16 December 2026</p>
+<body><main><a href="/">Refill home</a><h1>Privacy policy</h1><p>Updated 18 December 2026</p>
 <p>Refill helps you find jobs, prepare applications and ask for referrals. This policy explains what happens to your information when you use the website or connect an optional service.</p>
 <h2>Your account and workspace</h2>
 <p>Refill stores your name, email address, a password hash and session records to operate your account. A browser cookie keeps you signed in. The demo saves choices in your browser. If you sign in with Google, Refill uses your Google account identifier, verified email address and available profile name to create or link your account.</p>
@@ -10,9 +10,16 @@
 <p>Connecting Gmail is optional and separate from signing in. When you authorize an application or referral email, Refill requests the Google permission <code>gmail.send</code>. It sends the recipient address, reviewed subject and message, and selected PDF to Gmail for delivery from the account you choose. This also applies when you approve a reviewed batch. The recipient receives your email and attachment and can reply directly to you.</p>
 <p>This permission does not give Refill access to read your inbox or monitor replies. Refill uses the access token for the sending operation and does not save it as a mailbox credential. Refill stores the application or referral record in your workspace. For a supported employer form, the employer or its recruiting platform receives the answers and resume you submit.</p>
 <p>Refill uses Google user data to provide the account and sending features you select. Its use and transfer of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+<h2>Site analytics and performance</h2>
+<p>Refill uses Vercel Web Analytics to measure page visits and Vercel Speed Insights to measure loading time, responsiveness and visual stability. We use page names such as the queue or profile and remove URL queries and fragments from these events. We do not send resume text, application answers or shared posts as analytics properties.</p>
 <h2>AI features and service providers</h2>
 <p>When you use resume parsing, job extraction, matching, tailored CVs or question answering, relevant inputs may be sent to configured AI services. Depending on the feature and deployment, these can include Google Gemini and fallback providers such as Groq, OpenRouter or Pollinations. Inputs can include resume content, job descriptions, submitted media, screening questions and profile details. Review generated material before sharing it. Personal Gemini keys saved in Refill are encrypted for use with the service.</p>
 <p>Hosting, database and background processing providers help operate Refill. The configured deployment uses services such as Render, Neon and GitHub Actions. These services may process workspace data, network addresses and diagnostic records as needed to handle requests and run scheduled tasks.</p>
+<h2>Desktop Chrome extension</h2>
+<p>Pairing grants one browser access to your saved contact details and application assistant. The extension stores a connection token locally. When you choose to fill fields, the application site can read the inserted details. When you request a draft, Refill receives the selected question, options, page address without its query string, and job context. Review your answers before inserting them. Disconnect from the extension or use Revoke access on the Extension page. Signing out of the website leaves the extension connected.</p>
+<h2>Installed app and notifications</h2>
+<p>Links and text shared directly to the installed app wait in temporary storage in that tab for your review. Refill sends them to your workspace when you confirm. Closing the preview discards the draft. The offline page contains no workspace data.</p>
+<p>When you enable notifications, Refill stores an encrypted push subscription linked to the current session. Your browser?s push service delivers a general queue alert without job details. You can turn notifications off in Settings. Signing out removes that session?s subscription.</p>
 <h2>Telegram and WhatsApp</h2>
 <p>If you link Telegram or WhatsApp, the messaging provider handles messages you exchange with the bot. Refill uses a linked chat identifier or phone number to associate messages with your account. Forwarded posts may be processed to extract leads. Linked WhatsApp conversations can also appear in your website workspace.</p>
 <h2>Retention and your choices</h2>

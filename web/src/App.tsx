@@ -1,6 +1,8 @@
 import { JobFacts, MatchDetails, normalizeSkillKey } from './JobFacts'
 import { PublicJobs } from './LiveLeads'
 import { useEffect, useMemo, useState } from 'react'
+import { Analytics } from '@vercel/analytics/react'
+import { SpeedInsights } from '@vercel/speed-insights/react'
 import { MotionConfig } from 'motion/react'
 import { Aperture, Check, CheckCheck, CircleCheck, Clipboard, Clock3, ExternalLink, FileText, Inbox, Mail, MapPin, PanelTop, Send, Sunrise } from 'lucide-react'
 import { LandingPage } from './LandingPage'
@@ -17,9 +19,14 @@ import { AppHeader, tabs } from './WorkspaceNav'
 import { ApiError, request } from './lib/api'
 import { ToastHost, showToast } from './Toast'
 
+// Shared links and query strings can contain private data. Report only known app routes.
+function sanitizeMetric<T extends { url: string }>(event: T): T {
+  return { ...event, url: event.url.split(/[?#]/, 1)[0] }
+}
+
 function route() {
   const id = location.hash.slice(1)
-  if (id === 'discover' || id === 'account/chat' || id === 'account/referrals' || id === 'account/picked' || id === 'account/social' || id === 'account/review') return id
+  if (id === 'discover' || id === 'account/chat' || id === 'account/referrals' || id === 'account/picked' || id === 'account/social' || id === 'account/review' || id === 'account/extension') return id
   if (id.startsWith('account/') && tabs.some(tab => 'account/' + tab.id === id)) return id
   return tabs.some(tab => tab.id === id) ? id : ''
 }
@@ -152,7 +159,10 @@ export function App() {
     showToast(current.role + ' · ' + next, 'success')
   }
   const showOuterHeader = !tab || tab === 'discover' || !tab.startsWith('account/')
+  const metricPath = '/' + tab
   return <MotionConfig reducedMotion="user">
+    <Analytics route={metricPath} path={metricPath} beforeSend={sanitizeMetric} />
+    <SpeedInsights route={metricPath} beforeSend={sanitizeMetric} />
     {showOuterHeader && (
       <AppHeader
         tab={tab}

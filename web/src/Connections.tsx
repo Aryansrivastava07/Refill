@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { clearLocalDevice } from './lib/mobile'
+import { MobileSettings } from './MobileSettings'
 import { ResumeLibrary } from './SiteApply'
 import { Loader2 } from 'lucide-react'
 import { request } from './lib/api'
@@ -28,6 +30,7 @@ export function Connections() {
   }
   if (!settings) return <section className="panel loader-card" role="status">{!message && <Loader2 size={20} className="spin"/>}<span>{message || 'Loading connections…'}</span>{message && <button type="button" onClick={() => run(refresh)}>Retry</button>}</section>
   return <>
+    <MobileSettings digestEnabled={settings.digestEnabled} time={settings.digestTimeIst}/>
     <article className="panel integration-card">
       <div className="integration-body">
         <h2>Telegram</h2>
@@ -68,7 +71,7 @@ export function Connections() {
     <article className="panel integration-card">
       <div className="integration-body">
         <h2>Morning digest</h2>
-        <p>Telegram delivers your top queued roles on the first scheduled check after your chosen time.</p>
+        <p>Get alerts through linked Telegram and enabled devices. We check for matches every 15 minutes after your chosen time.</p>
       </div>
       <form className="integration-foot digest-form" key={settings.digestTimeIst + settings.digestEnabled} onSubmit={e => { e.preventDefault(); const data = new FormData(e.currentTarget); void run(async () => { await request(path + '/digest', 'PUT', { digestEnabled: data.has('enabled'), digestTimeIst: data.get('time') }); showToast('Digest preferences saved.', 'success') }) }}>
         <label className="digest-toggle"><input type="checkbox" name="enabled" defaultChecked={settings.digestEnabled}/> Enable digest</label>
@@ -86,7 +89,7 @@ export function Connections() {
       <details><summary>Delete my account</summary><form className="modal-form" onSubmit={async e=>{
         e.preventDefault();const password=new FormData(e.currentTarget).get('password')
         if(!window.confirm('Permanently delete your Refill account, resumes and applications?'))return
-        setPending(true);try{await request('auth/account','DELETE',{password});location.hash='';location.reload()}catch(e){showToast((e as Error).message,'error')}finally{setPending(false)}
+        setPending(true);try{await request('auth/account','DELETE',{password});await clearLocalDevice();location.hash='';location.reload()}catch(e){showToast((e as Error).message,'error')}finally{setPending(false)}
       }}><label>Confirm password<input required type="password" name="password" autoComplete="current-password"/></label><button className="btn-danger" disabled={pending}>Permanently delete account</button></form></details>
     </article>
   </>

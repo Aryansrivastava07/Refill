@@ -6,8 +6,38 @@ import { env } from '../config/env.js';
 import { prisma } from '../lib/prisma.js';
 import { botCall, effectiveWebhookOrigin, effectiveWebhookSecret, getBotUsername, isTelegramPollingEnabled } from '../lib/telegram.js';
 import { HttpError, handle } from '../middleware/errorHandler.js';
+import { encryptSecret } from '../lib/crypto.js';
+import { deviceHash, subscriptionSchema, vapidConfig } from '../lib/push.js';
 export const codeHash = (code) => createHmac('sha256', Buffer.from(env.ENCRYPTION_KEY, 'hex')).update('telegram:' + code).digest('hex');
 export const integrations = Router();
+integrations.get('/push', handle(async (_req, res) => {
+    const vapid = vapidConfig();
+    const device = vapid && await prisma.pushDevice.findFirst({
+        where: { sessionHash: res.locals.sessionHash }, select: { endpointHash: true },
+    });
+    res.json({ publicKey: vapid?.publicKey ?? null, enabled: Boolean(device) });
+}));
+integrations.put('/push', express.json({ limit: '8kb' }), handle(async (req, res) => {
+    if (!vapidConfig())
+        throw new HttpError(503, 'Push notifications are not configured.');
+    const subscription = subscriptionSchema.parse(req.body);
+    const endpointHash = deviceHash(subscription.endpoint);
+    const sessionHash = res.locals.sessionHash;
+    const subscriptionEnc = encryptSecret(JSON.stringify(subscription)).encrypted;
+    await prisma.$transaction([
+        prisma.pushDevice.deleteMany({ where: { sessionHash, endpointHash: { not: endpointHash } } }),
+        prisma.pushDevice.upsert({
+            where: { endpointHash },
+            create: { endpointHash, sessionHash, subscriptionEnc },
+            update: { sessionHash, subscriptionEnc },
+        }),
+    ]);
+    res.sendStatus(204);
+}));
+integrations.delete('/push', handle(async (_req, res) => {
+    await prisma.pushDevice.deleteMany({ where: { sessionHash: res.locals.sessionHash } });
+    res.sendStatus(204);
+}));
 function telegramMode() {
     if (!env.TELEGRAM_BOT_TOKEN.trim())
         return 'unconfigured';

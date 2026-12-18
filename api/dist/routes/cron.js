@@ -4,6 +4,7 @@ import { requireCronSecret } from '../middleware/cronAuth.js';
 import { handle, HttpError } from '../middleware/errorHandler.js';
 import { prisma } from '../lib/prisma.js';
 import { wakeSnoozed } from '../lib/queue.js';
+import { pushDigests } from '../lib/push.js';
 import { digests } from '../lib/telegram.js';
 export const cronRouter = Router();
 cronRouter.use(requireCronSecret);
@@ -31,14 +32,24 @@ cronRouter.post('/morning-digest', handle(async (_req, res) => {
     let fatal = false;
     try {
         await wakeSnoozed();
-        const result = await digests();
-        itemsProcessed = result.processed;
-        itemsCreated = result.created;
-        if (result.failures) {
-            warnings.push('Undelivered digests: ' + result.failures);
-            if (result.processed > 0 && result.created === 0 && result.failures >= result.processed)
+        const now = new Date();
+        const results = await Promise.allSettled([digests(now), pushDigests(now)]);
+        results.forEach((channel, index) => {
+            const name = index === 0 ? 'Telegram' : 'Web Push';
+            if (channel.status === 'rejected') {
+                warnings.push(name + ' digest processing failed');
                 fatal = true;
-        }
+                return;
+            }
+            const result = channel.value;
+            itemsProcessed += result.processed;
+            itemsCreated += result.created;
+            if (result.failures) {
+                warnings.push(name + ' delivery failures: ' + result.failures);
+                if (result.created === 0 && result.failures >= result.processed)
+                    fatal = true;
+            }
+        });
     }
     catch (err) {
         console.error('[cron:MORNING_DIGEST]', err instanceof Error ? err.message : err);

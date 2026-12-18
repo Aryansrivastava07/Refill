@@ -8,6 +8,7 @@ import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { cronRouter } from './routes/cron.js';
 import { healthRouter } from './routes/health.js';
+import { extension } from './routes/extension.js';
 import { auth, optionalGeminiKey } from './routes/auth.js';
 import { whatsapp } from './routes/chat.js';
 import { workspace } from './routes/workspace.js';
@@ -30,6 +31,7 @@ export function createApp() {
         res.set('X-Robots-Tag', 'noindex, nofollow');
         next();
     });
+    app.use('/api/extension', extension);
     app.use('/api/whatsapp', whatsapp);
     app.use('/api/telegram', telegram);
     app.use(cors({

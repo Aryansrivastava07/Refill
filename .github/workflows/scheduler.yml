@@ -5,7 +5,7 @@ on:
     - cron: '0 */3 * * *'       # Every 3 hours: Telegram channel incremental crawl
     - cron: '20 5,11,17,23 * * *' # Every 6 hours: Fresh India boards (JobSpy, Unstop, priority ATS)
     - cron: '30 17 * * *'       # Daily 23:00 IST: Full India crawl + >30d pruning
-    - cron: '30 3 * * *'        # Daily 09:00 IST: Morning digest via Express
+    - cron: '*/15 * * * *'     # Check individual IST digest times for Telegram and Web Push
   workflow_dispatch:
     inputs:
       job:
@@ -98,7 +98,7 @@ jobs:
 
   morning-digest:
     if: >-
-      (github.event_name == 'schedule' && github.event.schedule == '30 3 * * *') ||
+      (github.event_name == 'schedule' && github.event.schedule == '*/15 * * * *') ||
       (github.event_name == 'workflow_dispatch' && inputs.job == 'morning-digest')
     runs-on: ubuntu-latest
     timeout-minutes: 15

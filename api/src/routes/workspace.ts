@@ -23,11 +23,13 @@ import { requireUser } from './auth.js';
 
 import { chat } from './chat.js';
 import { applications } from './applications.js';
+import { extensionSettings } from './extension.js';
 import { integrations } from './integrations.js';
 export const workspace = Router();
 workspace.use(requireUser);
 workspace.use('/chat',chat);
 workspace.use(applications);
+workspace.use('/integrations/extension', extensionSettings);
 workspace.use('/integrations', integrations);
 const body = express.json({ limit: '6mb' });
 const aiLimit = rateLimit({ windowMs: 60000, limit: 10, keyGenerator: (_req, res) => res.locals.user.id, message: { error: 'Please wait a minute before parsing another item.' } });
@@ -493,7 +495,11 @@ workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req
 }));
 workspace.post('/leads', aiLimit, body, handle(async (req, res) => {
   const userId = res.locals.user.id;
-  const input = captureSchema.parse(req.body);
+  const { expectedUserId, ...capture } = req.body ?? {};
+  if (expectedUserId !== undefined && expectedUserId !== userId) {
+    throw new HttpError(409, 'Your signed-in account changed. Reload to review the post again.');
+  }
+  const input = captureSchema.parse(capture);
   if (shouldQueueAsyncExtraction(input)) {
     const task = await enqueueReelExtractionTask(userId, { url: input.url, text: input.text });
     res.status(202).json({ taskId: task.id, status: 'PROCESSING' });

@@ -1,14 +1,45 @@
+import { readFileSync } from 'node:fs';
+import { zipSync } from 'fflate';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite';
 
+function extensionDownload(): Plugin {
+  const fileName = 'refill-extension.zip';
+  function archive() {
+    const files = ['manifest.json', 'background.js', 'content.js', 'popup.html', 'popup.js'];
+    return zipSync(Object.fromEntries(files.map(name => [
+      name, readFileSync(new URL('../extension/' + name, import.meta.url)),
+    ])), { mtime: new Date(2020, 0, 1) });
+  }
+  return {
+    name: 'refill-extension',
+    configureServer(server) {
+      server.middlewares.use('/' + fileName, (_req, res) => {
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(archive());
+      });
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName, source: archive() });
+    },
+  };
+}
+
 function seoPlugin(): Plugin {
-  const siteUrl = (process.env.VITE_SITE_URL ?? '').trim().replace(/\/+$/, '');
-  const gaId = (process.env.VITE_GA_MEASUREMENT_ID ?? '').trim();
-  const gscVerification = (process.env.VITE_GOOGLE_SITE_VERIFICATION ?? '').trim();
+  let siteUrl: string;
+  let gaId: string;
+  let gscVerification: string;
 
   return {
     name: 'refill-seo',
+    configResolved(config) {
+      const { env } = config;
+      siteUrl = new URL(env.VITE_SITE_URL?.trim() || 'https://refill.quizzcraft.app').origin;
+      gaId = env.VITE_GA_MEASUREMENT_ID?.trim() || '';
+      gscVerification = env.VITE_GOOGLE_SITE_VERIFICATION?.trim() || '';
+    },
     transformIndexHtml(html) {
       const tags: HtmlTagDescriptor[] = [];
       if (gscVerification) {
@@ -24,26 +55,16 @@ function seoPlugin(): Plugin {
           },
         );
       }
-      if (siteUrl) {
-        tags.push(
-          { tag: 'link', attrs: { rel: 'canonical', href: `${siteUrl}/` }, injectTo: 'head' },
-          { tag: 'meta', attrs: { property: 'og:url', content: `${siteUrl}/` }, injectTo: 'head' },
-          { tag: 'meta', attrs: { property: 'og:image', content: `${siteUrl}/og-card.svg` }, injectTo: 'head' },
-          { tag: 'meta', attrs: { name: 'twitter:image', content: `${siteUrl}/og-card.svg` }, injectTo: 'head' },
-        );
-      }
-      if (!tags.length) return html;
+      tags.push(
+        { tag: 'link', attrs: { rel: 'canonical', href: `${siteUrl}/` }, injectTo: 'head' },
+        { tag: 'meta', attrs: { property: 'og:url', content: `${siteUrl}/` }, injectTo: 'head' },
+      );
       return {
-        html: siteUrl
-          ? html
-              .replace(/<meta\s+property="og:image"\s+content="\/og-card\.svg"\s*\/?>/i, '')
-              .replace(/<meta\s+name="twitter:image"\s+content="\/og-card\.svg"\s*\/?>/i, '')
-          : html,
+        html: html.replaceAll('content="/og-card.svg"', `content="${siteUrl}/og-card.svg"`),
         tags,
       };
     },
     generateBundle() {
-      if (!siteUrl) return;
       this.emitFile({
         type: 'asset',
         fileName: 'robots.txt',
@@ -59,7 +80,7 @@ function seoPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), seoPlugin()],
+  plugins: [react(), tailwindcss(), seoPlugin(), extensionDownload()],
   server: {
     port: 5173,
     proxy: {

@@ -8,6 +8,7 @@ import { decryptSecret } from './crypto.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { extract, extractFromUrl, leadSchema, webUrl } from './gemini.js';
 import {
+  canonicalizePublicPostUrl,
   type ApplySearchCandidate,
   fallbackLeadFromSource,
   fetchPublicPostContent,
@@ -148,14 +149,26 @@ export async function enqueueReelExtractionTask(
   userId: string,
   payload: { url?: string; text?: string; sourceAnchor?: string; telegramChatId?: string },
 ) {
-  return prisma.ingestionTask.create({
-    data: {
-      userId,
-      taskType: 'REEL_EXTRACT',
-      status: 'PENDING',
-      payload,
-    },
-    select: { id: true, status: true },
+  const url = payload.url && canonicalizePublicPostUrl(payload.url);
+  const content = {
+    ...payload, url,
+    text: payload.url && url ? payload.text?.replace(payload.url, url) : payload.text,
+  };
+  return prisma.$transaction(async tx => {
+    // Serialize repeated shares from the same account while a Reel is still pending.
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    const select = { id: true, status: true } as const;
+    const active = await tx.ingestionTask.findFirst({
+      where: {
+        userId, taskType: 'REEL_EXTRACT', status: { in: ['PENDING', 'PROCESSING'] },
+        payload: { equals: JSON.parse(JSON.stringify(content)) },
+      },
+      select,
+    });
+    return active ?? tx.ingestionTask.create({
+      data: { userId, taskType: 'REEL_EXTRACT', status: 'PENDING', payload: content },
+      select,
+    });
   });
 }
 

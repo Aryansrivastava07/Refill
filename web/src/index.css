@@ -1288,8 +1288,10 @@ dialog[open]:has(.modal-form, .site-apply-fallback) { max-width: min(640px, 94vw
 .digest-toggle input { width: 16px; height: 16px; accent-color: var(--ink); }
 .digest-time { display: grid; gap: 4px; font-size: 0.75rem; font-weight: 600; color: var(--sub); }
 .digest-time input { background: var(--bg); color: var(--ink); padding: 6px 10px; min-height: 40px; border: 1px solid var(--line); border-radius: 10px; font-size: 0.875rem; }
-.account-data { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; align-items: center; }
-.account-data details { grid-column: 1 / -1; padding-top: 16px; border-top: 1px solid var(--line); }
+.device-alerts { display: grid; justify-items: start; gap: 10px; }
+.device-alerts p { font-size: 0.9rem; }
+.account-data { display: flex; align-items: flex-start; }
+.account-data details { width: 100%; padding-top: 16px; border-top: 1px solid var(--line); }
 .account-data summary { cursor: pointer; color: var(--red-fg); font-size: 0.875rem; }
 .account-data form { margin-top: 14px; max-width: 24rem; }
 .pairing-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
@@ -1373,7 +1375,21 @@ dialog[open]:has(.modal-form, .site-apply-fallback) { max-width: min(640px, 94vw
 /* =========================================================
    RESPONSIVE BREAKPOINTS
    ========================================================= */
+.extension-setup { display:grid; gap:20px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.extension-setup .integration-body { align-content:start; gap:12px; }
+.extension-setup .integration-foot { margin-top:auto; display:flex; gap:10px; flex-wrap:wrap; }
+.extension-setup ol { list-style:decimal; padding-left:1.3rem; line-height:1.6; color:var(--sub); margin:0; }
+.extension-setup li + li { margin-top:6px; }
+.extension-setup code { color:var(--ink); }
+.extension-setup .extension-code { display:grid; min-width:0; width:100%; gap:6px; }
+.extension-code input { min-width:0; width:100%; border:1px solid var(--line); color:var(--ink); background:var(--bg); padding:10px; border-radius:10px; }
+.extension-setup .extension-title { display:flex; align-items:center; gap:10px; }
+@media (min-width:901px) and (max-width:1060px) {
+  .stitch-nav-item { padding-inline:8px; }
+}
 @media (max-width: 900px) {
+  .extension-setup { grid-template-columns: minmax(0, 1fr); }
+  .stitch-page-head .extension-link { display:none; }
   .stitch-filter-bar { position: relative; }
   .stitch-filter-bar .stitch-popover-anchor { position: static; }
   .skills-popover, .stitch-filters-popover { width: min(320px, 100%); max-height: 65dvh; overflow-y: auto; z-index: 30; }
@@ -1397,8 +1413,6 @@ dialog[open]:has(.modal-form, .site-apply-fallback) { max-width: min(640px, 94vw
   .floating-bot-drawer { position: fixed; top: 72px; right: 16px; width: min(25rem, 100% - 32px); max-height: calc(100dvh - 88px); }
   .stitch-header:has(.stitch-mobile-menu-btn[aria-expanded=true]) + main .floating-bot-drawer { display: none; }
   .integration-card { padding: 20px; border-radius: 20px; }
-  .account-data { grid-template-columns: minmax(0, 1fr); justify-items: start; }
-  .account-data details { width: 100%; }
   .stitch-main, .workspace { padding: 20px 16px 64px; }
   .stitch-header-inner, .stitch-footer-inner { padding-inline: 16px; }
   .stitch-landing { padding: 32px 16px 56px; gap: 56px; }

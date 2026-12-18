@@ -7,7 +7,7 @@ import { prisma } from './prisma.js';
 import { decryptSecret } from './crypto.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { extract, extractFromUrl, leadSchema, webUrl } from './gemini.js';
-import { fallbackLeadFromSource, fetchPublicPostContent, isKnownJobPortalUrl, isSharedPostUrl, pickBestExternalApplyUrl, searchApplyUrlCandidates, } from './publicPost.js';
+import { canonicalizePublicPostUrl, fallbackLeadFromSource, fetchPublicPostContent, isKnownJobPortalUrl, isSharedPostUrl, pickBestExternalApplyUrl, searchApplyUrlCandidates, } from './publicPost.js';
 import { fileSchema, mediaPart } from './uploads.js';
 export const leadExtractTask = 'Extract one hiring opportunity. For unrelated content or missing company or role, leave the missing required fields empty. Summarize the responsibilities in one or two sentences. Copy stated experience requirements and compensation including currency, period and whether it is base pay or CTC. Leave missing fields empty. Set applyUrl ONLY to an actual job application portal, company career page, ATS listing, or application form URL found in the content—NEVER put the Instagram Reel, Telegram, X, or LinkedIn feed/post URL itself into applyUrl.';
 const placeholderCompanies = new Set(['instagram reel', 'forwarded clip', 'saved lead', 'instagram.com', 't.me', 'linkedin.com', 'x.com', 'twitter.com']);
@@ -116,14 +116,26 @@ export function shouldQueueAsyncExtraction(input) {
     return captionLen < 80;
 }
 export async function enqueueReelExtractionTask(userId, payload) {
-    return prisma.ingestionTask.create({
-        data: {
-            userId,
-            taskType: 'REEL_EXTRACT',
-            status: 'PENDING',
-            payload,
-        },
-        select: { id: true, status: true },
+    const url = payload.url && canonicalizePublicPostUrl(payload.url);
+    const content = {
+        ...payload, url,
+        text: payload.url && url ? payload.text?.replace(payload.url, url) : payload.text,
+    };
+    return prisma.$transaction(async (tx) => {
+        // Serialize repeated shares from the same account while a Reel is still pending.
+        await tx.$queryRaw `SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+        const select = { id: true, status: true };
+        const active = await tx.ingestionTask.findFirst({
+            where: {
+                userId, taskType: 'REEL_EXTRACT', status: { in: ['PENDING', 'PROCESSING'] },
+                payload: { equals: JSON.parse(JSON.stringify(content)) },
+            },
+            select,
+        });
+        return active ?? tx.ingestionTask.create({
+            data: { userId, taskType: 'REEL_EXTRACT', status: 'PENDING', payload: content },
+            select,
+        });
     });
 }
 export async function expandSourceContent(url, initialText, file) {

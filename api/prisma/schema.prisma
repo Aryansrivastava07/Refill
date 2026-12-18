@@ -107,11 +107,22 @@ model User {
 
 model Session {
   tokenHash String @id
+  pushDevices PushDevice[]
   userId String
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   @@index([userId])
   @@index([expiresAt])
+}
+
+model PushDevice {
+  endpointHash String @id
+  sessionHash String
+  session Session @relation(fields: [sessionHash], references: [tokenHash], onDelete: Cascade)
+  subscriptionEnc String
+  lastDigestDay String?
+  updatedAt DateTime @updatedAt
+  @@index([sessionHash])
 }
 
 model WorkspaceMessage {

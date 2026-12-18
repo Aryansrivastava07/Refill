@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, LogOut, Menu, Moon, Sun, X } from 'lucide-react'
+import { ChevronDown, LogOut, Menu, Moon, Puzzle, Sun, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 
 const baseTabs = [
@@ -100,6 +100,7 @@ export function AppHeader({
             <a href="#workflow">Workflow</a>
             <a href="#preview">Swipe Queue</a>
             <a href="#discover">Open Roles</a>
+            <a href="#account/extension">Chrome extension</a>
           </nav>
         ) : (
           <nav aria-label="Workspace navigation" className="stitch-nav-bar">
@@ -138,6 +139,11 @@ export function AppHeader({
                 />
               )}
               <span>Open Roles</span>
+            </a>
+
+            <a href="#account/extension" aria-current={tab === 'extension' ? 'page' : undefined}
+              className={'stitch-nav-item extension-link' + (tab === 'extension' ? ' is-active' : '')}>
+              <Puzzle size={15}/> Extension
             </a>
 
             <div className="stitch-more-wrap" ref={moreRef}>

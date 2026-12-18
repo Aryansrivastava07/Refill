@@ -1,6 +1,8 @@
+import { clearLocalDevice, discardShare, sharedPost, type SharedPost } from './lib/mobile'
 import { loadGoogle } from './SiteApply'
 import { WorkspaceChat } from './WorkspaceChat'
 import { ReferralHistory } from './SiteApply'
+import { ExtensionSetup } from './ExtensionSetup'
 import { Connections } from './Connections'
 import { LiveLeads, type Lead } from './LiveLeads'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -102,7 +104,7 @@ export function AuthForm({ enter, dark, onToggleDark }: { enter: (user: Account)
   return (
     <div className="stitch-auth-page">
       <div className="stitch-auth-topbar">
-        <a className="stitch-auth-back" href="#">← Back to home</a>
+        <a className="stitch-auth-back" href="#" onClick={discardShare}>← Back to home</a>
         {onToggleDark && (
           <button type="button" className="stitch-icon-btn" aria-label={dark ? 'Use light theme' : 'Use dark theme'} onClick={onToggleDark}>
             {dark ? <Sun size={16} /> : <Moon size={16} />}
@@ -125,7 +127,7 @@ export function AuthForm({ enter, dark, onToggleDark }: { enter: (user: Account)
               </svg>
             </div>
             <h1>{register ? 'Create account' : 'Welcome back'}</h1>
-            <p>{register ? 'Set up your calm workspace for morning matches, resumes, and tailored outreach.' : 'Sign in to your morning job queue and outreach workspace.'}</p>
+            <p>{sharedPost() ? 'Sign in to review the shared post before saving it.' : register ? 'Set up your calm workspace for morning matches, resumes, and tailored outreach.' : 'Sign in to your morning job queue and outreach workspace.'}</p>
           </div>
           <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
             {['Sign in', 'Create account'].map((label, i) => (
@@ -298,7 +300,10 @@ function Resume({ profile, update, hasKey }: { profile: Profile | null, update: 
     {editing && <ProfileEditor profile={editing} close={() => setEditing(null)} saved={value => { update(value); showToast('Changes saved and queue matches updated.', 'success') }}/>}
   </div>
 }
-export function Capture({ saved, onAsyncTask }: {
+export function Capture({ saved, onAsyncTask, shared, cancel, expectedUserId }: {
+  expectedUserId?: string
+  shared?: SharedPost | null
+  cancel?: () => void
   saved: (res: { warning?: string }) => Promise<void>
   onAsyncTask?: (taskId: string) => void
 }) {
@@ -307,13 +312,15 @@ export function Capture({ saved, onAsyncTask }: {
     const text = String(data.get('text')).trim() || undefined
     const file = data.get('file') as File
     if (!url && !text && !file.size) throw Error('Add a link, caption, or video.')
-    const res = await request<{ id?: string; taskId?: string; status?: string; aiUsed?: boolean; warning?: string }>('workspace/leads', 'POST', { url, text, file: file.size ? await upload(file) : undefined })
+    const res = await request<{ id?: string; taskId?: string; status?: string; aiUsed?: boolean; warning?: string }>('workspace/leads', 'POST', { expectedUserId, url, text, file: file.size ? await upload(file) : undefined })
     if (res.taskId && res.status === 'PROCESSING') {
       onAsyncTask?.(res.taskId)
       return
     }
     await saved(res)
-  }}><p>Gemini reads a public post, pasted caption, or uploaded clip. Reels extract asynchronously in the background.</p><label>Reel or job URL<input name="url" type="url" maxLength={4096}/></label><label>Caption or job description<textarea name="text" rows={4} maxLength={100000}/></label><label>MP4 clip · up to 4 MB<input name="file" type="file" accept="video/mp4,.mp4"/></label></TaskForm>
+  }}><p>Gemini reads a public post, pasted caption, or uploaded clip. Reels extract asynchronously in the background.</p><label>Reel or job URL<input name="url" type="url" defaultValue={shared?.url} maxLength={4096}/></label><label>Caption or job description<textarea name="text" defaultValue={shared?.text} rows={4} maxLength={100000}/></label><label>MP4 clip · up to 4 MB<input name="file" type="file" accept="video/mp4,.mp4"/></label>
+    {shared && <button type="button" onClick={cancel}>Discard share</button>}
+  </TaskForm>
 }
 function Keys({ account, update }: { account: Account, update: (a: Account) => void }) {
   return <article className="panel key-panel integration-card">
@@ -345,7 +352,8 @@ const tabSubtitles: Record<string, string> = {
   review: 'These jobs need more information before we can score them. Check the listing or update your profile.',
   social: 'All your captures and saved roles, including jobs outside your current preferences.',
   profile: 'Your parsed resume powers match scores, outreach drafts, and tailored CVs.',
-  integrations: 'Connect Telegram, your personal Gemini key, application resumes, and morning digest.',
+  extension: 'Use your saved profile on external job applications in desktop Chrome.',
+  integrations: 'Manage the mobile app, notifications, Telegram, Gemini, resumes and your morning digest.',
 }
 export function Personal({ tab, dark, onToggleDark, session }: { tab: string; dark: boolean; onToggleDark: () => void; session: 'unknown' | 'guest' | 'member' }) {
   const isLeadTab = ['queue', 'leads', 'social', 'review', 'picked', 'applied'].includes(tab)
@@ -359,6 +367,12 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const [capture, setCapture] = useState(false)
+  const [draft, setDraft] = useState(sharedPost)
+  const shared = tab === 'social' ? draft : null
+  function closeCapture() {
+    if (shared) { discardShare(); setDraft(null) }
+    setCapture(false)
+  }
   const [extractingTask, setExtractingTask] = useState('')
   const hasKey = Boolean(account?.geminiKeyLast4 || account?.serverAi)
 
@@ -438,7 +452,7 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
     }
   }
   const current = tabs.find(t => t.id === tab) || tabs[0]
-  const signOut = account ? async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { showToast(message(e), 'error') } } : undefined
+  const signOut = account ? async () => { try { await request('auth/logout', 'POST'); await clearLocalDevice(); setDraft(null); setAccount(null); location.replace('/') } catch (e) { showToast(message(e), 'error') } } : undefined
 
   if (!loading && !error && !account) {
     return (
@@ -471,9 +485,10 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
         <div className="stitch-page-head">
           <div>
             <div className="eyebrow">{account?.name || 'Personal'} workspace</div>
-            <h1>{tab === 'review' ? 'Needs review' : tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1>
+            <h1>{tab === 'extension' ? 'Chrome extension' : tab === 'review' ? 'Needs review' : tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1>
             <p className="stitch-page-sub">{tabSubtitles[tab] || ''}</p>
           </div>
+          {tab === 'integrations' && <a className="button extension-link" href="#account/extension">Chrome extension</a>}
           {isLeadTab && <div className="toolbar-actions">
             {(tab === 'leads' || tab === 'queue') && <a className="button" href="#account/review">Needs review</a>}
             {tab === 'review' && <a className="button" href="#account/profile">Check profile</a>}
@@ -486,9 +501,21 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
           </div>}
         </div>
       ) : null}
-      {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin" /><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button type="button" onClick={() => setReload(n => n + 1)}>Retry</button></div> : tab === 'chat' ? <WorkspaceChat /> : tab === 'referrals' ? <ReferralHistory /> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account!} update={setAccount} /><Connections /></div> : <>
+      {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin" /><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button type="button" onClick={() => setReload(n => n + 1)}>Retry</button></div> : tab === 'chat' ? <WorkspaceChat /> : tab === 'referrals' ? <ReferralHistory /> : tab === 'extension' ? <ExtensionSetup /> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account!} update={setAccount} /><Connections /></div> : <>
         {tab !== 'profile' && !hasKey && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> (or configure <code>GEMINI_API_KEY</code> in <code>.env</code>) to parse resumes, capture social leads, and build tailored CVs.</p>}
-        {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey} /> : <>{capture && <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture onAsyncTask={taskId => { setCapture(false); setExtractingTask(taskId); showToast('Queued Reel for background extraction…', 'info') }} saved={async res => { setLeads(await request(leadsPath)); setCapture(false); showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success') }} /></Dialog>}
+        {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey} /> : <>{(capture || shared) &&
+          <Dialog title={shared ? 'Review shared post' : 'Add Reel or Job URL'} close={closeCapture}
+            subtitle={shared ? 'Save to Social leads for ' + account?.email : undefined}>
+            <Capture shared={shared} expectedUserId={account?.id} cancel={closeCapture} onAsyncTask={taskId => {
+              closeCapture()
+              setExtractingTask(taskId)
+              showToast('Queued Reel for background extraction…', 'info')
+            }} saved={async res => {
+              closeCapture()
+              showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success')
+              setLeads(await request(leadsPath))
+            }}/>
+          </Dialog>}
         {extractingTask && <div className="loader-banner" role="status"><Loader2 size={16} className="spin" /><span>Extracting Reel details in the background…</span></div>}
         <motion.div
           key={tab}
