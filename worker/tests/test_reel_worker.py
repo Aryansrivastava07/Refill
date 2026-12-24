@@ -47,7 +47,9 @@ def test_unreadable_reel_saves_original_link_without_inventing_job_details(monke
     task = {"id": "a", "user_id": "user", "attempts": 1, "payload": {"url": url}}
 
     assert reel_worker.process_ingestion_task(db, task) == "lead"
-    saved_task, job, *_ = db.save_ingestion_result.call_args.args
+    saved_task, job, score, reason, _ = db.save_ingestion_result.call_args.args
+    assert score == 0 and "pending" in reason
+    assert job.posted_at is None
     assert saved_task == task
     assert job.source_url == url and job.source_type == "INSTAGRAM_REEL"
     assert job.apply_url == "" and "caption" in job.summary

@@ -1,5 +1,8 @@
 # Refill — Architecture, Features, Utilities & Data Crawling Guide
 
+The former extension integration described in this historical overview has been retired. See [website applications](SITE_APPLICATIONS.md) for the current application, OAuth and deployment flows.
+
+
 Comprehensive technical reference of **Refill** across the TypeScript Express API ([api/](../api/)), React 19 + Vite frontend ([web/](../web/)), standalone Python ingestion & async reel worker ([worker/](../worker/)), MV3 Chrome Extension ([extension/](../extension/)), PostgreSQL + `pgvector` schema ([schema.prisma](../api/prisma/schema.prisma)), and GitHub Actions workflows ([scheduler.yml](../.github/workflows/scheduler.yml)).
 
 ---
@@ -21,7 +24,7 @@ flowchart TB
 
   subgraph Schedulers
     GHA_PY[GitHub Actions scheduler.yml - Python 3.12 Worker]
-    GHA_DIG[GitHub Actions scheduler.yml - Morning Digest 09:00 IST]
+    GHA_DIG[GitHub Actions scheduler.yml - Digest checks every 15 minutes]
     KA[GitHub Actions keepalive.yml + In-process startKeepAlive]
   end
 
@@ -129,7 +132,7 @@ Shared across **Web Floating Widget** ([ApplyBotWidget.tsx](../web/src/ApplyBotW
 | **Telegram Channel Crawl** | Every 3h (`0 */3 * * *`) via [scheduler.yml](../.github/workflows/scheduler.yml) | `python -m worker.cli crawl --profile=telegram` | Incremental scrape of configured public `https://t.me/s/<channel>` channels tracked via `CrawlWatermark`, pre-LLM spam filtering, external apply-link unwrapping, LLM normalization, and 768-dim embeddings. |
 | **Fresh India Crawl** | Every 6h (`20 5,11,17,23 * * *`) via [scheduler.yml](../.github/workflows/scheduler.yml) | `python -m worker.cli crawl --profile=fresh-india` | Python `JobSpy` India (Naukri, Indeed India, LinkedIn; Glassdoor with `PROXY_URLS`), Unstop JSON API, priority Indian ATS boards, Telegram channels. |
 | **Full Nightly Crawl** | Daily `30 17 * * *` (`23:00 IST`) via [scheduler.yml](../.github/workflows/scheduler.yml) | `python -m worker.cli crawl --profile=full` | All curated Greenhouse/Lever/Ashby slugs in [indian_ats_companies.json](../worker/config/indian_ats_companies.json), extended `JobSpy` (72h window), Unstop, Telegram, plus >30d expired job pruning and missing embedding backfill. |
-| **Morning Digest** | Daily `30 3 * * *` (`09:00 IST`) via [scheduler.yml](../.github/workflows/scheduler.yml) | `POST /api/cron/morning-digest` ([cron.ts](../api/src/routes/cron.ts)) | Lightweight Telegram digest delivery from queued DB matches. (`/api/cron/nightly-crawl` and `/fresh-crawl` return `410 Gone`.) |
+| **Morning Digest** | Every 15 minutes `*/15 * * * *` via [scheduler.yml](../.github/workflows/scheduler.yml) | `POST /api/cron/morning-digest` ([cron.ts](../api/src/routes/cron.ts)) | Telegram and Web Push recheck queued matches after each user’s preferred IST time. See [mobile setup](MOBILE.md). (`/api/cron/nightly-crawl` and `/fresh-crawl` return `410 Gone`.) |
 | **Keep-Alive Pings** | Every 12m ([keepalive.yml](../.github/workflows/keepalive.yml)) & 14m in-process `startKeepAlive()` | `GET /healthz` ([index.ts](../api/src/index.ts)) | Keeps Express API warm without running heavy crawlers inside Node. |
 | **Read-Only Discovery & On-Demand NL Search** | `GET /api/discovery` & `POST /api/discovery/search` | [index.ts](../api/src/index.ts), [nlSearch.ts](../api/src/lib/nlSearch.ts) | `GET /api/discovery` is strictly read-only with filters (`experienceLevel`, `minExp`, `maxExp`, `indiaOnly`, `workMode`, `source`). Explicit web search requests (`forceWeb: true`) can still query live boards via `crawlWebJobs()`. |
 

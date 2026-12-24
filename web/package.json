@@ -10,7 +10,10 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.1.1",
     "lucide-react": "^0.484.0",
+    "motion": "^15.0.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -19,6 +22,7 @@
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",
+    "fflate": "^0.8.4",
     "tailwindcss": "^4.0.15",
     "typescript": "^5.8.2",
     "vite": "^6.2.2"

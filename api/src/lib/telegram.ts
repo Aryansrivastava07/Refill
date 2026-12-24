@@ -2,7 +2,8 @@ import { createHmac } from 'node:crypto';
 import { env } from '../config/env.js';
 import { prisma } from './prisma.js';
 import { HttpError } from '../middleware/errorHandler.js';
-import { eligibleQueueItems, queueOrder } from './morningQueue.js';
+import { candidateForRank } from './queue.js';
+import { currentRecommendations, eligibleQueueItems, queueOrder } from './morningQueue.js';
 
 export class TelegramRejected extends HttpError {
   constructor(readonly providerStatus: number, detail = '') {
@@ -139,15 +140,15 @@ export async function digests(now = new Date()) {
     digestTimeIst: { lte: ist.slice(11, 16) },
     OR: [{ lastDigestDay: null }, { lastDigestDay: { lt: day } }],
   };
-  const users = await prisma.user.findMany({ where: due, select: { id: true, telegramChatId: true } });
+  const users = await prisma.user.findMany({ where: due, select: { id: true, telegramChatId: true, profile: true } });
   let sent = 0, failures = 0;
   for (const user of users) {
-    const top = await prisma.queueItem.findMany({
+    const rows = await prisma.queueItem.findMany({
       where: eligibleQueueItems(user.id, now),
       orderBy: queueOrder,
-      take: 3,
-      select: { matchScore: true, jobLead: { select: { role: true, company: true } } },
+      select: { matchScore: true, matchReason: true, jobLead: true },
     });
+    const top = currentRecommendations(rows, candidateForRank(user.profile), now).slice(0, 3);
     if (!top.length) continue;
     const claim = await prisma.user.updateMany({ where: { ...due, id: user.id, telegramChatId: user.telegramChatId }, data: { lastDigestDay: day } });
     if (!claim.count) continue;

@@ -31,6 +31,19 @@ const unrelatedRemoteJob = {
   skills: ['Salesforce'],
 };
 
+test('catalogue exclusions apply to stored and live results and preserve medical-sector software jobs', async () => {
+  const jobs = ['VLSI Verification Engineer', 'Medical Coding Trainee', 'Frontend Engineer'].map((role, i) => ({
+    ...openReactJob, id: String(i), company: 'Hospital Systems', role, applyUrl: openReactJob.applyUrl + i,
+  }));
+  for (const forceWeb of [false, true]) {
+    const response = await naturalLanguageJobSearch({ query: 'remote React', forceWeb }, {
+      loadOpenJobs: async () => jobs,
+      crawlWeb: async () => ({ candidates: jobs, crawledSources: ['fixture'] }),
+    });
+    assert.deepEqual(response.results.map(job => job.role), ['Frontend Engineer']);
+  }
+});
+
 test('parseNaturalQuery extracts skills, work mode, level, location, and keywords', () => {
   const intent = parseNaturalQuery('Looking for junior remote React & TypeScript developer roles in Bengaluru');
   assert.deepEqual(intent.workModes, ['REMOTE']);

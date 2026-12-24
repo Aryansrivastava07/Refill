@@ -1,11 +1,13 @@
+import { SiteApply, BatchApplications, ReferralEmail } from './SiteApply'
 import { useEffect, useState, type FormEvent } from 'react'
-import { BookmarkPlus, Check, Clipboard, Clock3, ExternalLink, Globe, Inbox, Loader2, Mail, MapPin, MessageSquareText, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react'
+import { motion } from 'motion/react'
+import { BookmarkPlus, Check, Clipboard, Clock3, ExternalLink, Globe, Inbox, Loader2, Mail, MapPin, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react'
+import { SwipeCard } from './SwipeCard'
 import { CvBuilder } from './CvBuilder'
 import { Dialog } from './Dialog'
 import { JobFacts, MatchDetails, matchedSkillSet, normalizeSkillKey, type Facts } from './JobFacts'
 import { emptyJobFilters, JobFiltersBar, matchesJobFilters, countActiveFilters, type JobFilterState } from './JobFilters'
 import { ReferralFinderPanel } from './ReferralFinderPanel'
-import { WorkspaceNav } from './WorkspaceNav'
 import { request } from './lib/api'
 import { showToast } from './Toast'
 
@@ -50,6 +52,11 @@ type SearchResponse = {
 }
 
 export type Lead = {
+  decision?: 'eligible' | 'review' | 'excluded'
+  stretch?: boolean
+  receipt?: {provider:string,recipient:string,reference?:string} | null
+  outcome?: string | null
+  emailDispatch?: string | null
   status: string
   appliedAt?: string | null
   matchScore: number
@@ -227,6 +234,8 @@ export function PublicJobs({ personal }: { personal: boolean }) {
               summary: item.summary ?? null,
               compensation: item.compensation ?? null,
               experienceText: item.experienceText ?? null,
+              minYearsExp: item.minYearsExp ?? null,
+              maxYearsExp: item.maxYearsExp ?? null,
               applyUrl: item.applyUrl,
               sourceUrl: item.sourceUrl ?? null,
               attribution: item.attribution ?? 'Web search',
@@ -235,7 +244,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
         : { jobLeadId: item.id }
       const saved = await request<{ id: string; matchScore: number }>('workspace/leads/save', 'POST', payload)
       setSavedIds(prev => ({ ...prev, [item.id]: saved.matchScore }))
-      showToast(`Saved "${item.role}" at ${item.company} (${saved.matchScore}% match).`, 'success')
+      showToast(`Saved "${item.role}" at ${item.company} in Social leads.`, 'success')
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Unable to save this role.', 'error')
     } finally {
@@ -247,16 +256,19 @@ export function PublicJobs({ personal }: { personal: boolean }) {
   const filtered = displayed.filter(j => matchesJobFilters(j, filters))
   const hasFilters = countActiveFilters(filters) > 0
 
-  return <main className="workspace">
-    <WorkspaceNav tab="discover" personal={personal}/>
-    <div className="workspace-title">
-      <div><div className="eyebrow">India-first boards &amp; web crawl</div><h1>Open roles</h1><p>Prioritizes latest India openings from Naukri, Indeed, Unstop, Internshala &amp; portals; checks open jobs first, then crawls live.</p></div>
+  return <main className="workspace stitch-main">
+    <div className="stitch-page-head">
+      <div>
+        <div className="eyebrow">India-first boards &amp; web crawl</div>
+        <h1>Open roles</h1>
+        <p className="stitch-page-sub">Prioritizes latest India openings from Naukri, Indeed, Unstop, Internshala &amp; portals; checks open jobs first, then crawls live.</p>
+      </div>
     </div>
 
-    <section className="panel nl-search-panel" aria-label="Natural language job search">
+    <section className="stitch-subcard nl-search-panel" aria-label="Natural language job search">
       <form className="nl-search-form" onSubmit={submitSearch}>
         <label className="nl-search-input-wrap">
-          <Search aria-hidden="true"/>
+          <Search size={16} aria-hidden="true" />
           <input
             type="search"
             value={query}
@@ -267,7 +279,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
           />
         </label>
         <div className="nl-search-buttons">
-          <button type="submit" className="primary" disabled={searching}>{searching ? <Loader2 className="spin"/> : <Sparkles/>}{searching ? 'Searching…' : 'Search jobs'}</button>
+          <button type="submit" className="primary" disabled={searching}>{searching ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} />}{searching ? 'Searching…' : 'Search jobs'}</button>
           {searchResult && <button type="button" disabled={searching} onClick={clearSearch}>Clear</button>}
         </div>
       </form>
@@ -275,7 +287,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
         <span className="muted">Try:</span>
         {exampleQueries.map(sample => <button key={sample} type="button" className="nl-chip" disabled={searching} onClick={() => void runSearch(sample)}>{sample}</button>)}
       </div>
-      {searching && <div className="loader-banner" role="status"><Loader2 size={16} className="spin"/><span>Searching open roles &amp; crawling job boards…</span></div>}
+      {searching && <div className="loader-banner" role="status"><Loader2 size={16} className="spin" /><span>Searching open roles &amp; crawling job boards…</span></div>}
       {searchError && <p role="alert" className="nl-status">{searchError}</p>}
       {searchResult && <div className="nl-status-box">
         <div className="spread">
@@ -285,7 +297,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
               <span>Checked {searchResult.openCheckedCount} saved open listings</span>
             </>}
             {searchResult.source === 'web_crawl' && <>
-              <strong><Globe/> Found {searchResult.results.length} {searchResult.results.length === 1 ? 'role' : 'roles'} via web crawl</strong>
+              <strong><Globe size={15} /> Found {searchResult.results.length} {searchResult.results.length === 1 ? 'role' : 'roles'} via web crawl</strong>
               <span>No match in {searchResult.openCheckedCount} saved open jobs · Crawled: {searchResult.crawledSources.join(', ')}</span>
             </>}
             {searchResult.source === 'none' && <>
@@ -293,7 +305,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
               <span>Checked {searchResult.openCheckedCount} open jobs and crawled {searchResult.crawledSources.join(', ') || 'live job sources'}</span>
             </>}
           </div>
-          {searchResult.source === 'open_jobs' && <button type="button" className="btn-compact" disabled={searching} onClick={() => void runSearch(searchResult.query, true)}>{searching ? <Loader2 className="spin"/> : <Globe/>}Crawl web too</button>}
+          {searchResult.source === 'open_jobs' && <button type="button" className="btn-compact" disabled={searching} onClick={() => void runSearch(searchResult.query, true)}>{searching ? <Loader2 size={14} className="spin" /> : <Globe size={14} />}Crawl web too</button>}
         </div>
         {(searchResult.intent.skills.length > 0 || searchResult.intent.workModes.length > 0 || searchResult.intent.experienceLevels.length > 0 || searchResult.intent.locations.length > 0 || searchResult.intent.keywords.length > 0) && <div className="chips compact-chips">
           {searchResult.intent.skills.map(s => <span key={'sk-' + s}>Skill: {s}</span>)}
@@ -306,27 +318,27 @@ export function PublicJobs({ personal }: { personal: boolean }) {
     </section>
 
     {searchResult && searchResult.results.length === 0 && !searching && <div className="panel empty">
-      <Search/>
+      <Search />
       <h2>No jobs matched “{searchResult.query}”</h2>
       <p>Try broadening the location, removing strict constraints, or switching keywords.</p>
       <button type="button" onClick={clearSearch}>Show all open roles</button>
     </div>}
 
     {displayed.length > 0 && (
-      <JobFiltersBar items={displayed} filters={filters} onChange={setFilters} totalFiltered={filtered.length}/>
+      <JobFiltersBar items={displayed} filters={filters} onChange={setFilters} totalFiltered={filtered.length} />
     )}
 
     {displayed.length > 0 && filtered.length === 0 && hasFilters && (
       <div className="panel empty">
-        <Inbox/>
+        <Inbox />
         <h2>No matching roles for these filters</h2>
         <p>Reset one or more filters (role, experience, skills, or CTC) to view all {displayed.length} roles.</p>
         <button type="button" onClick={() => setFilters(emptyJobFilters)}>Clear filters</button>
       </div>
     )}
 
-    <div className="personal-leads">
-      {filtered.map(j => {
+    <div className="stitch-leads-grid">
+      {filtered.map((j, idx) => {
         const searchItem = 'relevanceScore' in j ? j : null
         const savedScore = savedIds[j.id]
         const metaParts = [
@@ -335,60 +347,80 @@ export function PublicJobs({ personal }: { personal: boolean }) {
           j.experienceText || '',
           j.compensation || '',
         ].filter(Boolean)
-        return <article key={j.id} className="panel listing-card">
-          <div className="lead-card-head">
-            <CompanyMonogram company={j.company}/>
-            <div className="lead-card-title">
+        return <motion.article
+          key={j.id}
+          className="stitch-lead-card"
+          initial={idx < 12 ? { opacity: 0, y: 12 } : false}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: idx < 12 ? idx * 0.025 : 0, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <div className="stitch-lead-head">
+            <CompanyMonogram company={j.company} />
+            <div className="stitch-lead-title">
               <h3>{j.role}</h3>
               <p className="lead-company">{j.company}{j.location ? ' · ' + j.location : ''}</p>
             </div>
-            {searchItem && <span className="badge badge-score">{searchItem.relevanceScore}%</span>}
+            {searchItem && <span className="stitch-match-pill" title="Based on your search terms">{searchItem.relevanceScore}% search relevance</span>}
           </div>
           <p className="lead-meta-line">{metaParts.join(' · ')}</p>
           {!!j.skills?.length && <ul className="skill-list compact-skills">
-            {j.skills.slice(0, 3).map((s, n) => <li key={n}>{s}</li>)}
-            {j.skills.length > 3 && <li className="skill-more">+{j.skills.length - 3}</li>}
+            {j.skills.slice(0, 4).map((s, n) => <li key={n}>{s}</li>)}
+            {j.skills.length > 4 && <li className="skill-more">+{j.skills.length - 4}</li>}
           </ul>}
           {searchItem && searchItem.matchHighlights.length > 0 && <p className="nl-highlights">{searchItem.matchHighlights.join(' · ')}</p>}
           <p className="lead-summary">{j.summary || 'Open details or apply directly on the company portal.'}</p>
-          <div className="lead-card-actions">
-            <div className="lead-card-group">
+          <div className="stitch-card-footer">
+            <div className="stitch-card-footer-left">
               <button type="button" className="btn-compact" onClick={() => setDetail(j)}>Details</button>
               {personal && (savedScore !== undefined
-                ? <span className="badge">Saved · {savedScore}%</span>
-                : <button type="button" className="btn-compact" disabled={savingId === j.id} onClick={() => void saveToQueue(j)}>{savingId === j.id ? <Loader2 className="spin"/> : <BookmarkPlus/>}{savingId === j.id ? 'Saving…' : 'Save'}</button>)}
+                ? <span className="stitch-match-pill">{savedScore ? 'Saved · ' + savedScore + '%' : 'Saved'}</span>
+                : <button type="button" className="btn-compact" disabled={savingId === j.id} onClick={() => void saveToQueue(j)}>{savingId === j.id ? <Loader2 size={14} className="spin" /> : <BookmarkPlus size={14} />}{savingId === j.id ? 'Saving…' : 'Save'}</button>)}
             </div>
-            {j.applyUrl && <a className="button primary btn-compact" href={j.applyUrl} target="_blank" rel="noreferrer"><ExternalLink/>Apply</a>}
+            {j.applyUrl && <a className="button primary btn-compact" href={j.applyUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />Apply</a>}
           </div>
-        </article>
+        </motion.article>
       })}
     </div>
 
     {!searchResult && <>
       {error && <p role="alert">{error}</p>}
       <div className="load-more">
-        {loading ? <div className="loader-inline" role="status"><Loader2 size={18} className="spin"/><span>Loading open roles…</span></div> : more || error ? <button type="button" onClick={() => load(rows.at(-1)?.id)}>{error ? 'Retry' : 'Load more roles'}</button> : !rows.length && <p>No open roles yet. <a href="#queue" className="textlink">Explore the sample queue</a></p>}
+        {loading ? <div className="loader-inline" role="status"><Loader2 size={18} className="spin" /><span>Loading open roles…</span></div> : more || error ? <button type="button" onClick={() => load(rows.at(-1)?.id)}>{error ? 'Retry' : 'Load more roles'}</button> : !rows.length && <p>No open roles yet. <a href="#queue" className="textlink">Explore the sample queue</a></p>}
       </div>
     </>}
 
-    {detail && <Dialog title={detail.role + ' · ' + detail.company} close={() => setDetail(null)}>
+    {detail && <Dialog title={detail.role} subtitle={detail.company + (detail.location ? ' · ' + detail.location : '')} close={() => setDetail(null)}>
       <div className="lead-detail-modal">
-        <div className="spread">
-          <span className="eyebrow">{readable(detail.sourceType)}</span>
-          <span className="badge">{'origin' in detail && detail.origin === 'web_crawl' ? 'Web crawl' : 'Verified open'}</span>
+        <div className="stitch-modal-badges">
+          <span className="stitch-cat-pill">{readable(detail.sourceType)}</span>
+          <span className="stitch-verified-pill">{'origin' in detail && detail.origin === 'web_crawl' ? 'Web crawl' : 'Verified open'}</span>
         </div>
-        <div className="role-head"><CompanyMonogram company={detail.company}/><div><h2>{detail.role}</h2><span>{detail.company}{detail.location ? ' · ' + detail.location : ''}</span></div></div>
-        <JobFacts {...detail} candidateSkills={candidateSkills} onAddSkill={personal ? addPublicSkill : undefined}/>
-        <ReferralFinderPanel company={detail.company} role={detail.role} location={detail.location} personal={Boolean(personal)} autoLoad/>
-        <div className="modal-footer-split">
-          <div><Links job={detail}/></div>
+        <JobFacts {...detail} candidateSkills={candidateSkills} onAddSkill={personal ? addPublicSkill : undefined} />
+        <ReferralFinderPanel company={detail.company} role={detail.role} location={detail.location} personal={Boolean(personal)} autoLoad />
+        <div className="stitch-modal-footer-split">
+          <div><Links job={detail} /></div>
           {personal && (savedIds[detail.id] !== undefined
-            ? <span className="badge">Saved ({savedIds[detail.id]}% match)</span>
-            : <button type="button" className="primary" disabled={savingId === detail.id} onClick={() => void saveToQueue(detail)}>{savingId === detail.id ? <Loader2 className="spin"/> : <BookmarkPlus/>}{savingId === detail.id ? 'Saving…' : 'Save to queue'}</button>)}
+            ? <span className="stitch-match-pill">{savedIds[detail.id] ? 'Saved · ' + savedIds[detail.id] + '%' : 'Saved'}</span>
+            : <button type="button" className="primary" disabled={savingId === detail.id} onClick={() => void saveToQueue(detail)}>{savingId === detail.id ? <Loader2 size={15} className="spin" /> : <BookmarkPlus size={15} />}{savingId === detail.id ? 'Saving…' : 'Save to queue'}</button>)}
         </div>
       </div>
     </Dialog>}
   </main>
+}
+
+function SourceDescription({ id }: { id: string }) {
+  const [text, setText] = useState('')
+  const [loading, setLoading] = useState(false)
+  async function load() {
+    setLoading(true)
+    try {
+      const source = await request<{ text: string }>('workspace/leads/' + id + '/source')
+      setText(source.text || 'No additional source description was captured.')
+    } catch (e) { showToast(e instanceof Error ? e.message : 'Could not load description.', 'error') }
+    finally { setLoading(false) }
+  }
+  return text ? <details open><summary>Full captured description</summary><p style={{ whiteSpace: 'pre-wrap' }}>{text}</p></details>
+    : <button disabled={loading} onClick={load}>{loading ? 'Loading…' : 'Read full captured description'}</button>
 }
 
 function OutreachBox({ lead, copy }: { lead: Lead, copy: (text: string) => Promise<void> }) {
@@ -442,6 +474,7 @@ function LeadDetailView({
   onAddSkill?: (skill: string) => Promise<void>
   onCopy: (text: string) => Promise<void>
 }) {
+  const [proof,setProof]=useState('')
   const j = lead.jobLead
   return <>
     <div className="spread">
@@ -470,10 +503,17 @@ function LeadDetailView({
         <p>{j.sharedContent}</p>
       </section>
     )}
-    <MatchDetails score={lead.matchScore} reason={lead.matchReason}/>
+    <SourceDescription id={j.id}/>
+    <MatchDetails score={lead.matchScore} reason={lead.matchReason} decision={lead.decision}/>
     {j.eligibility && j.eligibility !== j.location && <p className="meta"><strong>Eligibility:</strong> {j.eligibility}</p>}
     {lead.coldEmailBody && <OutreachBox lead={lead} copy={onCopy}/>}
     <ReferralFinderPanel company={j.company} role={j.role} location={j.location} personal autoLoad onCopy={onCopy}/>
+    {lead.receipt && <section><h3>Submission receipt</h3><p>{lead.receipt.provider} · {lead.receipt.recipient} · {lead.appliedAt?.slice(0,10)}</p>
+      {lead.receipt.reference && <p>Message ID · {lead.receipt.reference}</p>}
+      {lead.receipt.provider==='Lever' && <button onClick={async()=>{try{setProof((await request<{image:string}>('workspace/leads/'+j.id+'/proof')).image)}catch(e){showToast((e as Error).message,'info')}}}>View confirmation screenshot</button>}
+      {proof && <img style={{maxWidth:'100%'}} src={proof} alt="Employer submission confirmation"/>}
+    </section>}
+    <ReferralEmail lead={lead}/>
     <div className="detail-footer">
       <div className="actions">
         {lead.status === 'QUEUED' ? <>
@@ -485,7 +525,7 @@ function LeadDetailView({
       </div>
       <div className="actions">
         <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey}/>
-        {lead.status === 'QUEUED' && <button type="button" className="primary" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 className="spin"/> : <Check/>}Mark applied</button>}
+        {['QUEUED', 'PICKED'].includes(lead.status) && <button type="button" className="primary" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 className="spin"/> : <Check/>}Mark applied</button>}
       </div>
     </div>
   </>
@@ -518,7 +558,9 @@ function CaptionPasteForm({
 export function LiveLeads({
   leads,
   queue,
+  picked = false,
   social = false,
+  review = false,
   applied = false,
   hasKey,
   candidateSkills,
@@ -529,7 +571,9 @@ export function LiveLeads({
 }: {
   leads: Lead[]
   queue: boolean
+  picked?: boolean
   social?: boolean
+  review?: boolean
   applied?: boolean
   hasKey?: boolean
   candidateSkills?: string[]
@@ -540,11 +584,13 @@ export function LiveLeads({
 }) {
   const [busy, setBusy] = useState('')
   const [detailId, setDetailId] = useState('')
+  const [applying, setApplying] = useState<Lead | null>(null)
   const [pasteId, setPasteId] = useState('')
   const [pasteText, setPasteText] = useState('')
   const [filters, setFilters] = useState<JobFilterState>(emptyJobFilters)
   const expired = (l: Lead) => l.jobLead.linkStatus === 'EXPIRED' || Boolean(l.jobLead.deadline && Date.parse(l.jobLead.deadline) < Date.now())
-  const baseRows = queue
+  const baseRows = review ? leads.filter(l => l.status === 'QUEUED' && l.decision === 'review')
+    : picked ? leads.filter(l => l.status === 'PICKED') : queue
     ? leads.filter(l => l.status === 'QUEUED' && !expired(l))
     : applied
       ? leads.filter(l => l.status === 'APPLIED')
@@ -553,14 +599,17 @@ export function LiveLeads({
   const detailLead = detailId ? rows.find(l => l.jobLead.id === detailId) || leads.find(l => l.jobLead.id === detailId) || null : null
   const hasFilters = countActiveFilters(filters) > 0
 
-  async function change(id: string, status: string) {
+  async function change(id: string, status: string, exit?: Promise<void>) {
     setBusy(id)
     try {
       await request('workspace/leads/' + id, 'PATCH', { status })
+      await exit
       update(id, status)
-      showToast('Lead status updated.', 'success')
+      if (status === 'PICKED') setApplying(leads.find(l => l.jobLead.id === id) || null)
+      else showToast('Lead status updated.', 'success')
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Update failed.', 'error')
+      if (exit) throw e
     } finally {
       setBusy('')
     }
@@ -600,7 +649,8 @@ export function LiveLeads({
     catch { showToast('Select the draft and copy it manually.', 'info') }
   }
 
-  const emptyMessage = social
+  const emptyMessage = review ? 'There are no jobs waiting for more information.'
+    : social
     ? 'No social or Telegram leads yet. Forward a post to your linked Telegram bot or click Add lead above.'
     : applied
       ? 'Mark any role as Applied from your Queue or Leads tab to track your submitted applications here.'
@@ -609,94 +659,193 @@ export function LiveLeads({
         : 'No matching leads found yet. Upload your resume in Profile & Resume or refresh matches.'
 
   return <>
+    {picked && <BatchApplications leads={rows} sent={id=>update(id,'APPLIED')}/>}
     {baseRows.length > 0 && (
       <JobFiltersBar
         items={baseRows.map(l => ({ ...l.jobLead, status: l.status }))}
         filters={filters}
         onChange={setFilters}
-        showStatus={!queue && !applied}
+        showStatus={!queue && !applied && !review}
         totalFiltered={rows.length}
       />
     )}
     {!rows.length && <div className="panel empty">
-      <Inbox/>
-      <h2>{hasFilters ? 'No matching leads for these filters' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
-      <p>{hasFilters ? 'Reset filters to see all matching leads.' : emptyMessage}</p>
+      <Inbox />
+      <h2>{hasFilters ? 'No matching leads for these filters' : review ? 'Nothing to review' : picked ? 'No picked jobs yet' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
+      <p>{hasFilters ? 'Reset filters to see all matching leads.' : picked ? 'Pick a job from your morning queue to see it here.' : emptyMessage}</p>
       {hasFilters ? <button type="button" onClick={() => setFilters(emptyJobFilters)}>Clear filters</button> : applied && <a href="#account/queue" className="button">Review Morning queue</a>}
     </div>}
-    {rows.length > 0 && <div className="personal-leads">
-      {rows.map(l => {
-        const j = l.jobLead
-        const isExpired = expired(l)
-        const matchedSet = matchedSkillSet(candidateSkills, l.matchReason)
-        const hasProfile = matchedSet.size > 0
-        const ordered = hasProfile
-          ? [...j.skills].sort((a, b) => Number(matchedSet.has(normalizeSkillKey(b))) - Number(matchedSet.has(normalizeSkillKey(a))))
-          : j.skills
-        const metaLine = [
-          readable(j.sourceType),
-          j.workMode !== 'UNKNOWN' ? readable(j.workMode) : '',
-          j.experienceText || (j.experienceLevel !== 'UNKNOWN' ? readable(j.experienceLevel) : ''),
-          j.compensation || '',
-        ].filter(Boolean).join(' · ')
-        const unindexed = needsReindex(j)
-        const cardApplyUrl = realApplyUrl(j, isExpired)
-        const forwarded = isForwardedLead(j)
-        const hasSharedPostLink = Boolean(j.sourceUrl) && (forwarded || isSocialPostHref(j.sourceUrl))
-        return <article key={j.id} className="panel lead-card">
-          <div className="lead-card-head">
-            <CompanyMonogram company={j.company}/>
-            <div className="lead-card-title">
-              <h3>{j.role}</h3>
-              <p className="lead-company">{j.company}{j.location ? ' · ' + j.location : ''}</p>
-            </div>
-            <div className="lead-card-score">
-              <span className="badge badge-score">{l.matchScore}%</span>
-              <span className={'lead-state' + (isExpired || unindexed ? ' warn' : '')}>
-                {l.status === 'APPLIED' && l.appliedAt
-                  ? `Applied · ${l.appliedAt.slice(0, 10)}`
-                  : isExpired
-                    ? 'Expired'
-                    : unindexed
-                      ? 'Unindexed'
-                      : readable(l.status)}
-              </span>
-            </div>
-          </div>
-          <p className="lead-meta-line">{metaLine}</p>
-          {!!ordered.length && <ul className="skill-list compact-skills">
-            {ordered.slice(0, 3).map((s, n) => {
-              const matched = hasProfile && matchedSet.has(normalizeSkillKey(s))
-              return <li key={n} className={hasProfile ? (matched ? 'skill-matched' : 'skill-unmatched') : undefined}>
-                {matched && <Check size={12} aria-hidden="true"/>}{s}
-              </li>
+    {rows.length > 0 && queue && (
+      <div className="stitch-queue-shell">
+        <div className="stitch-queue-head">
+          <h1>Morning queue</h1>
+          <span className="stitch-count-pill">{rows.length} {rows.length === 1 ? 'role' : 'roles'} to review</span>
+        </div>
+        <div className="stitch-deck-stage">
+          {rows.length > 2 && <div className="stitch-stack-layer layer-2" aria-hidden="true" />}
+          {rows.length > 1 && <div className="stitch-stack-layer layer-1" aria-hidden="true" />}
+          <div className="swipe-deck">
+            {rows.slice(0, 2).map((l, index) => {
+              const j = l.jobLead
+              const matchedSet = matchedSkillSet(candidateSkills, l.matchReason)
+              const hasProfile = matchedSet.size > 0
+              const ordered = hasProfile
+                ? [...j.skills].sort((a, b) => Number(matchedSet.has(normalizeSkillKey(b))) - Number(matchedSet.has(normalizeSkillKey(a))))
+                : j.skills
+              const metaLine = [
+                readable(j.sourceType),
+                j.workMode !== 'UNKNOWN' ? readable(j.workMode) : '',
+                j.experienceText || (j.experienceLevel !== 'UNKNOWN' ? readable(j.experienceLevel) : ''),
+                j.compensation || '',
+              ].filter(Boolean).join(' · ')
+              const forwarded = isForwardedLead(j)
+              return <SwipeCard
+                key={j.id}
+                active
+                behind={index > 0}
+                busy={!!busy}
+                remaining={rows.length}
+                onDetails={() => setDetailId(j.id)}
+                onDecision={(pick, exit) => change(j.id, pick ? 'PICKED' : 'SKIPPED', exit)}
+              >
+                <div className="stitch-lead-head">
+                  <CompanyMonogram company={j.company} />
+                  <div className="stitch-lead-title">
+                    <h3>{j.role}</h3>
+                    <p className="lead-company">{j.company}{j.location ? ' · ' + j.location : ''}</p>
+                  </div>
+                  <div className="stitch-score-col">
+                    <span className="stitch-match-pill">{l.stretch ? 'Stretch · ' : ''}{l.matchScore}% Match</span>
+                    {forwarded && <span className="stitch-tag-muted">Social lead</span>}
+                  </div>
+                </div>
+                {metaLine && <p className="lead-meta-line">{metaLine}</p>}
+                {!!ordered.length && <ul className="skill-list compact-skills">
+                  {ordered.slice(0, 4).map((s, n) => {
+                    const matched = hasProfile && matchedSet.has(normalizeSkillKey(s))
+                    return <li key={n} className={hasProfile ? (matched ? 'skill-matched' : 'skill-unmatched') : undefined}>
+                      {matched && <Check size={12} aria-hidden="true" />}{s}
+                    </li>
+                  })}
+                  {ordered.length > 4 && <li className="skill-more">+{ordered.length - 4}</li>}
+                </ul>}
+                <div className="stitch-queue-snapshot">
+                  <p className="lead-summary">{j.summary || 'Open details to view match breakdown, outreach drafts, and referral contacts.'}</p>
+                </div>
+              </SwipeCard>
             })}
-            {ordered.length > 3 && <li className="skill-more">+{ordered.length - 3}</li>}
-          </ul>}
-          <p className="lead-summary">{j.summary || 'Open details to view match breakdown, outreach drafts, and job notes.'}</p>
-          <div className="lead-card-actions">
-            <div className="lead-card-group">
-              <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
-              <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey} compact/>
-              {hasSharedPostLink && j.sourceUrl
-                ? <a className="button btn-compact" href={j.sourceUrl} target="_blank" rel="noreferrer" aria-label={`View shared post for ${j.role} at ${j.company}`}><ExternalLink/>Shared post</a>
-                : forwarded && j.sharedContent
-                  ? <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)} aria-label={`View shared content for ${j.role} at ${j.company}`}><MessageSquareText/>Shared content</button>
-                  : null}
-              {cardApplyUrl && <a className="button btn-compact" href={cardApplyUrl} target="_blank" rel="noreferrer" aria-label={`Apply to ${j.role} at ${j.company}`}><ExternalLink/>Apply</a>}
-            </div>
-            {unindexed && replace && hasKey
-              ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => reextract(j.id)}>{busy === j.id ? <Loader2 className="spin"/> : <RefreshCw/>}{busy === j.id ? 'Re-indexing…' : 'Re-index'}</button>
-              : l.status === 'QUEUED'
-                ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => change(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 className="spin"/> : <Check/>}Mark applied</button>
-                : <button type="button" className="btn-compact" disabled={!!busy} onClick={() => change(j.id, 'QUEUED')}>{busy === j.id && <Loader2 className="spin"/>}Requeue</button>}
           </div>
-        </article>
-      })}
-    </div>}
-    {detailLead && <Dialog title={detailLead.jobLead.role + ' · ' + detailLead.jobLead.company} close={() => { setDetailId(''); if (pasteId === detailLead.jobLead.id) setPasteId('') }} busy={!!busy}>
+        </div>
+      </div>
+    )}
+    {rows.length > 0 && !queue && (
+      <div className="stitch-leads-grid">
+        {rows.map((l) => {
+          const j = l.jobLead
+          const isExpired = expired(l)
+          const matchedSet = matchedSkillSet(candidateSkills, l.matchReason)
+          const hasProfile = matchedSet.size > 0
+          const ordered = hasProfile
+            ? [...j.skills].sort((a, b) => Number(matchedSet.has(normalizeSkillKey(b))) - Number(matchedSet.has(normalizeSkillKey(a))))
+            : j.skills
+          const metaLine = [
+            readable(j.sourceType),
+            j.workMode !== 'UNKNOWN' ? readable(j.workMode) : '',
+            j.experienceText || (j.experienceLevel !== 'UNKNOWN' ? readable(j.experienceLevel) : ''),
+            j.compensation || '',
+          ].filter(Boolean).join(' · ')
+          const unindexed = needsReindex(j)
+          const cardApplyUrl = realApplyUrl(j, isExpired)
+          const forwarded = isForwardedLead(j)
+          const hasSharedPostLink = Boolean(j.sourceUrl) && (forwarded || isSocialPostHref(j.sourceUrl))
+          return <SwipeCard key={j.id} active={false} busy={!!busy} onDecision={(pick, exit) => change(j.id, pick ? 'PICKED' : 'SKIPPED', exit)}>
+            <div className="stitch-lead-head">
+              <CompanyMonogram company={j.company} />
+              <div className="stitch-lead-title">
+                <h3>{j.role}</h3>
+                <p className="lead-company">{j.company}{j.location ? ' · ' + j.location : ''}</p>
+              </div>
+              <div className="stitch-score-col">
+                {l.decision === 'review' || l.decision === 'excluded'
+                  ? <span className="badge badge-warn">{l.decision === 'review' ? 'Needs review' : 'Outside preferences'}</span>
+                  : <span className="stitch-match-pill">{l.stretch ? 'Stretch · ' : ''}{l.matchScore}% Match</span>}
+                <span className={'lead-state' + (isExpired || unindexed ? ' warn' : '')}>
+                  {l.status === 'APPLIED' && l.appliedAt
+                    ? `Applied · ${l.appliedAt.slice(0, 10)}`
+                    : isExpired
+                      ? 'Expired'
+                      : unindexed
+                        ? 'Unindexed'
+                        : forwarded
+                          ? 'Social lead'
+                          : l.status === 'QUEUED' && (l.decision === 'review' || l.decision === 'excluded') ? null : readable(l.status)}
+                </span>
+              </div>
+            </div>
+            {(l.decision === 'review' || l.decision === 'excluded') && <p className="lead-state warn">{l.matchReason}</p>}
+            {metaLine && <p className="lead-meta-line">{metaLine}</p>}
+            {!!ordered.length && <ul className="skill-list compact-skills">
+              {ordered.slice(0, 4).map((s, n) => {
+                const matched = hasProfile && matchedSet.has(normalizeSkillKey(s))
+                return <li key={n} className={hasProfile ? (matched ? 'skill-matched' : 'skill-unmatched') : undefined}>
+                  {matched && <Check size={12} aria-hidden="true" />}{s}
+                </li>
+              })}
+              {ordered.length > 4 && <li className="skill-more">+{ordered.length - 4}</li>}
+            </ul>}
+            <p className="lead-summary">{j.summary || 'Open details to view match breakdown, outreach drafts, and job notes.'}</p>
+            <div className="stitch-card-footer">
+              <div className="stitch-card-footer-left">
+                <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
+                {l.status === 'PICKED' ? (
+                  <button type="button" className="btn-compact" disabled={!!l.emailDispatch} onClick={() => setApplying(l)}>
+                    {l.emailDispatch === 'sent' ? 'Mail sent' : l.emailDispatch ? 'Awaiting confirmation' : 'Review & Apply'}
+                  </button>
+                ) : l.status === 'APPLIED' ? (
+                  <label className="outcome-select">
+                    <span className="sr-only">Outcome</span>
+                    <select value={l.outcome || ''} onChange={async e => {
+                      const outcome = e.target.value
+                      try { await request('workspace/leads/' + j.id + '/outcome', 'PATCH', { outcome }); replace?.({ ...l, outcome }) }
+                      catch (err) { showToast((err as Error).message, 'error') }
+                    }}>
+                      <option value="" disabled>Awaiting reply</option>
+                      {['Interview', 'Offer', 'Not selected'].map(o => <option key={o}>{o}</option>)}
+                    </select>
+                  </label>
+                ) : hasSharedPostLink && j.sourceUrl ? (
+                  <a className="button btn-compact" href={j.sourceUrl} target="_blank" rel="noreferrer" aria-label={`View shared post for ${j.role} at ${j.company}`}>
+                    <ExternalLink size={14} />Shared post
+                  </a>
+                ) : cardApplyUrl ? (
+                  <a className="button btn-compact" href={cardApplyUrl} target="_blank" rel="noreferrer" aria-label={`Apply to ${j.role} at ${j.company}`}>
+                    <ExternalLink size={14} />Apply
+                  </a>
+                ) : (
+                  <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey} compact />
+                )}
+              </div>
+              {unindexed && replace && hasKey
+                ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => reextract(j.id)}>{busy === j.id ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}{busy === j.id ? 'Re-indexing…' : 'Re-index'}</button>
+                : ['QUEUED', 'PICKED'].includes(l.status)
+                  ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => change(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 size={14} className="spin" /> : <Check size={14} />}Mark applied</button>
+                  : l.status === 'APPLIED'
+                    ? <button type="button" className="stitch-applied-pill" disabled={!!busy} onClick={() => change(j.id, 'QUEUED')} title="Click to requeue">{busy === j.id ? <Loader2 size={13} className="spin" /> : <Check size={13} />}Applied</button>
+                    : <button type="button" className="btn-compact" disabled={!!busy} onClick={() => change(j.id, 'QUEUED')}>{busy === j.id && <Loader2 size={14} className="spin" />}Requeue</button>}
+            </div>
+          </SwipeCard>
+        })}
+      </div>
+    )}
+    {applying && <SiteApply key={applying.jobLead.id} lead={applying} saveDraft={(subject,message)=>replace?.({...applying,status:'PICKED',coldEmailSubject:subject,coldEmailBody:message})} close={() => setApplying(null)} markApplied={() => {
+      update(applying.jobLead.id,'APPLIED'); setApplying(null); showToast('Marked as applied. Find it in Applied.', 'success')
+    }} done={() => {
+      update(applying.jobLead.id,'APPLIED'); setApplying(null); showToast('Application submitted. Find it in Applied.', 'success')
+    }}/>}
+    {detailLead && <Dialog title={detailLead.jobLead.role} subtitle={detailLead.jobLead.company + (detailLead.jobLead.location ? ' · ' + detailLead.jobLead.location : '')} close={() => { setDetailId(''); if (pasteId === detailLead.jobLead.id) setPasteId('') }} busy={!!busy}>
       <div className="lead-detail-modal">
         <LeadDetailView
+          key={detailLead.jobLead.id}
           lead={detailLead}
           isExpired={expired(detailLead)}
           hasKey={hasKey}

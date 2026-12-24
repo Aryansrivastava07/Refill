@@ -3,11 +3,12 @@ import type { CandidateProfile, JobLead } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { decryptSecret } from './crypto.js';
 import { extract } from './gemini.js';
+import { callLightweightFallback } from './lightweightLlm.js';
 import { env } from '../config/env.js';
-import { aiRankJobs, type AiJob } from './aiMatching.js';
-import { classifyJobRegion, isExplicitForeignLocationQuery, selectIndiaPreferredMix } from './indiaPreference.js';
-import { curatedLimit, minimumMatch } from './morningQueue.js';
-import { rank } from './matching.js';
+import { classifyJobRegion } from './indiaPreference.js';
+import { availableForMatching, currentRecommendations, eligibleQueueItems, minimumMatch, morningSelection, regionalSelection } from './morningQueue.js';
+import { jobMatchEvidence } from './aiMatching.js';
+import { evaluateMatch } from './matching.js';
 export { rank } from './matching.js';
 
 export const draftSchema = z.object({
@@ -33,6 +34,10 @@ export function candidateForRank(profile: CandidateProfile | null) {
     experienceLevel: profile.experienceLevel,
     yearsOfExperience: profile.yearsOfExperience,
     workModes: profile.workModes,
+    allowStretch: profile.allowStretch,
+    allowAdjacentRoles: profile.allowAdjacentRoles,
+    onsiteCities: profile.onsiteCities,
+    location: profile.location,
     rawResumeText: profile.rawResumeText,
     projects: Array.isArray(parsed?.projects) ? parsed.projects : [],
   };
@@ -50,64 +55,190 @@ export function resolveKey(geminiApiKeyEnc: string | null | undefined) {
   return serverKey;
 }
 
-type DraftProfile = Pick<CandidateProfile, 'fullName' | 'skills' | 'targetRoles'> | null;
-type DraftJob = Pick<JobLead, 'company' | 'role' | 'skills' | 'rawSourceText'>;
+type DraftProfile =
+  | (Partial<Pick<
+      CandidateProfile,
+      | 'fullName'
+      | 'experienceLevel'
+      | 'yearsOfExperience'
+      | 'location'
+      | 'linkedinUrl'
+      | 'githubUrl'
+      | 'portfolioUrl'
+      | 'skills'
+      | 'targetRoles'
+      | 'rawResumeText'
+      | 'parsedJson'
+    >>)
+  | null;
+type DraftJob = Partial<
+  Pick<JobLead, 'company' | 'role' | 'location' | 'workMode' | 'experienceLevel' | 'skills' | 'summary' | 'rawSourceText'>
+> &
+  Pick<JobLead, 'company' | 'role' | 'skills' | 'rawSourceText'>;
+
+const OUTREACH_SYSTEM_PROMPT = [
+  'You write high-converting, concise, human-sounding cold application emails and referral DMs for software/tech roles.',
+  'Return strictly valid JSON with keys: coldEmailSubject, coldEmailBody, referralDmBody.',
+  'Rules:',
+  '- coldEmailSubject: specific and professional (<= 90 chars), referencing the exact role and 1-2 core strengths (e.g. "Full Stack Engineer Application — TypeScript & React (3+ yrs)"). Avoid generic phrases like "Interest in the ... role".',
+  '- coldEmailBody: 110-175 words, first-person, tailored specifically to the job description/company and grounded strictly in facts from the candidate profile/resume.',
+  '  Structure: (1) Direct, specific opening tying your background to what the role/team is building; (2) 2-3 concrete proof points using the candidate\'s overlapping skills, experience, and real projects/achievements; (3) Clear call to action noting attached resume and portfolio/GitHub/LinkedIn links if provided; (4) Professional sign-off with the candidate\'s name.',
+  '- referralDmBody: 55-90 words tailored for a LinkedIn DM asking an employee/manager for a referral, citing 1-2 relevant skills or project highlights.',
+  '- NEVER invent companies, metrics, degrees, or skills not present in the supplied JSON.',
+].join('\n');
+
+function extractProjectsFromProfile(profile: DraftProfile): string[] {
+  const parsed = profile?.parsedJson as { projects?: unknown } | null | undefined;
+  return Array.isArray(parsed?.projects)
+    ? parsed.projects.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).slice(0, 4)
+    : [];
+}
+
+/** Builds a tailored deterministic outreach draft grounded in overlapping skills and profile facts when LLMs are unavailable. */
+export function smartFallbackDraft(job: DraftJob, name: string, profile?: DraftProfile) {
+  const cleanName = profile?.fullName?.trim() || name.trim() || 'Candidate';
+  const jobSkills = (job.skills || []).map(s => s.trim()).filter(Boolean);
+  const candSkills = (profile?.skills || []).map(s => s.trim()).filter(Boolean);
+  const candLower = new Set(candSkills.map(s => s.toLowerCase()));
+  const matched = jobSkills.filter(s => candLower.has(s.toLowerCase()));
+  const highlighted = (matched.length ? matched : candSkills.length ? candSkills : jobSkills).slice(0, 4);
+  const expPart =
+    typeof profile?.yearsOfExperience === 'number' && profile.yearsOfExperience > 0
+      ? `${profile.yearsOfExperience}+ years of hands-on experience`
+      : profile?.experienceLevel && profile.experienceLevel !== 'UNKNOWN'
+        ? `${profile.experienceLevel.toLowerCase()} background`
+        : 'hands-on engineering experience';
+  const skillPhrase = highlighted.length ? highlighted.join(', ') : 'modern software engineering';
+  const projects = extractProjectsFromProfile(profile ?? null);
+  const projectLine = projects[0] ? `\n\nMost recently, I worked on ${projects[0].replace(/\.+$/, '')}.` : '';
+  const links = [profile?.githubUrl, profile?.linkedinUrl, profile?.portfolioUrl].filter(Boolean);
+  const linksLine = links.length ? `\nLinks: ${links.join(' · ')}` : '';
+
+  const coldEmailSubject = `${job.role} Application — ${cleanName}${highlighted.length ? ` (${highlighted.slice(0, 2).join(' & ')})` : ''}`.slice(0, 120);
+  const coldEmailBody = [
+    `Hi ${job.company} Hiring Team,`,
+    '',
+    `I'm applying for the ${job.role} role at ${job.company}. With ${expPart} working with ${skillPhrase}, I'd love to contribute to your engineering team.${projectLine}`,
+    '',
+    `I've attached my resume with further details on my work and outcomes.${linksLine}`,
+    '',
+    `Would you have a few minutes this week to connect if my background aligns with what you're looking for?`,
+    '',
+    'Best regards,',
+    cleanName,
+  ].join('\n');
+
+  const referralDmBody = `Hi! I'm ${cleanName} (${expPart} in ${skillPhrase}) and I'm very interested in the ${job.role} opening at ${job.company}. Would you be open to sharing any advice or referring me if my profile looks like a fit? Happy to share my resume. Thanks!`;
+
+  return { coldEmailSubject, coldEmailBody, referralDmBody };
+}
+
+export async function generateOutreachDraftWithMeta(params: {
+  geminiKey?: string;
+  candidateName: string;
+  profile: DraftProfile;
+  job: DraftJob;
+  deps?: {
+    runGemini?: typeof extract<z.infer<typeof draftSchema>>;
+    runFallback?: typeof callLightweightFallback<z.infer<typeof draftSchema>>;
+  };
+}): Promise<{
+  coldEmailSubject: string;
+  coldEmailBody: string;
+  referralDmBody: string;
+  provider: 'gemini' | 'groq' | 'openrouter' | 'pollinations' | 'custom' | 'profile';
+  modelUsed: string;
+}> {
+  const { geminiKey, candidateName, profile, job, deps } = params;
+  const projects = extractProjectsFromProfile(profile);
+  const payload = JSON.stringify({
+    candidate: {
+      name: profile?.fullName || candidateName,
+      experienceLevel: profile?.experienceLevel || 'UNKNOWN',
+      yearsOfExperience: profile?.yearsOfExperience ?? null,
+      location: profile?.location || '',
+      skills: (profile?.skills || []).slice(0, 20),
+      targetRoles: (profile?.targetRoles || []).slice(0, 8),
+      projects,
+      links: {
+        github: profile?.githubUrl || '',
+        linkedin: profile?.linkedinUrl || '',
+        portfolio: profile?.portfolioUrl || '',
+      },
+      resumeHighlights: (profile?.rawResumeText || '').slice(0, 1400),
+    },
+    job: {
+      company: job.company,
+      role: job.role,
+      location: job.location || '',
+      workMode: job.workMode || 'UNKNOWN',
+      experienceLevel: job.experienceLevel || 'UNKNOWN',
+      skills: (job.skills || []).slice(0, 15),
+      summary: job.summary || '',
+      description: (job.rawSourceText || '').slice(0, 1800),
+    },
+  });
+
+  if (geminiKey?.trim()) {
+    try {
+      const runGemini = deps?.runGemini ?? extract;
+      const result = await runGemini(geminiKey.trim(), OUTREACH_SYSTEM_PROMPT, [{ text: payload }], draftSchema);
+      return { ...result, provider: 'gemini', modelUsed: env.GEMINI_MODEL };
+    } catch (err) {
+      console.warn('[outreach:gemini-failed]', err instanceof Error ? err.message : 'failed');
+    }
+  }
+
+  try {
+    const runFallback = deps?.runFallback ?? callLightweightFallback;
+    const result = await runFallback({
+      systemPrompt: OUTREACH_SYSTEM_PROMPT,
+      userPrompt: payload,
+      schema: draftSchema,
+    });
+    return { ...result.data, provider: result.provider, modelUsed: result.modelUsed };
+  } catch (err) {
+    console.warn('[outreach:fallback-failed]', err instanceof Error ? err.message : 'failed');
+  }
+
+  const fallback = smartFallbackDraft(job, candidateName, profile);
+  return { ...fallback, provider: 'profile', modelUsed: 'profile-template' };
+}
 
 export async function generateOutreachDraft(key: string, candidateName: string, profile: DraftProfile, job: DraftJob) {
-  return extract(
-    key,
-    'Write a short first-person cold email and referral DM for this candidate and job. Use only supplied facts.',
-    [{
-      text: JSON.stringify({
-        candidate: { name: profile?.fullName || candidateName, skills: profile?.skills || [], targetRoles: profile?.targetRoles || [] },
-        job: { company: job.company, role: job.role, skills: job.skills, description: job.rawSourceText?.slice(0, 2000) || '' },
-      }),
-    }],
-    draftSchema,
-  );
+  const { coldEmailSubject, coldEmailBody, referralDmBody } = await generateOutreachDraftWithMeta({
+    geminiKey: key,
+    candidateName,
+    profile,
+    job,
+  });
+  return { coldEmailSubject, coldEmailBody, referralDmBody };
 }
 
 const leadsSyncLimit = 25;
-const aiShortlistThreshold = 35;
-const aiBatchLimit = 15;
+type RankedJob = { job: JobLead; matchScore: number; matchReason: string };
 
-async function findPgVectorGlobalShortlist(
-  userId: string,
-  indiaOnly: boolean,
-  yearsOfExperience: number | null | undefined,
-): Promise<Map<string, number> | null> {
-  try {
-    const profileVecRows = await prisma.$queryRaw<Array<{ vec: string | null }>>`
-      SELECT embedding::text AS vec
-      FROM "CandidateProfile"
-      WHERE "userId" = ${userId} AND embedding IS NOT NULL
-      LIMIT 1
-    `;
-    const vec = profileVecRows[0]?.vec;
-    if (!vec) return null;
-
-    const years = typeof yearsOfExperience === 'number' && Number.isFinite(yearsOfExperience) ? yearsOfExperience : null;
-    const rows = await prisma.$queryRaw<Array<{ id: string; vector_score: number }>>`
-      SELECT
-        j.id,
-        (1 - (j.embedding <=> ${vec}::vector)) AS vector_score
-      FROM "JobLead" j
-      WHERE j."ownerId" IS NULL
-        AND j."linkStatus" = 'OPEN'::"LinkStatus"
-        AND j.embedding IS NOT NULL
-        AND (${indiaOnly}::boolean = false OR j."isIndiaEligible" = true)
-        AND (${years}::double precision IS NULL OR j."minYearsExp" IS NULL OR j."minYearsExp" <= (${years}::double precision + 1.0))
-        AND (${years}::double precision IS NULL OR j."maxYearsExp" IS NULL OR j."maxYearsExp" >= GREATEST(0.0, ${years}::double precision - 2.0))
-        AND (j."postedAt" IS NULL OR j."postedAt" >= NOW() - INTERVAL '30 days')
-      ORDER BY j.embedding <=> ${vec}::vector ASC
-      LIMIT 20
-    `;
-    if (!rows.length) return null;
-    return new Map(rows.map(r => [r.id, Number(r.vector_score) || 0]));
-  } catch (err) {
-    console.warn('[queue:pgvector]', err instanceof Error ? err.message : 'fallback to deterministic ranking');
-    return null;
+// Vector similarity only breaks ties between jobs that already passed the hard checks.
+async function trimGroup(group: RankedJob[], userId: string) {
+  group.sort((a, b) => b.matchScore - a.matchScore);
+  if (group.length <= leadsSyncLimit) return;
+  const cutoff = group[leadsSyncLimit - 1].matchScore;
+  if (group[leadsSyncLimit].matchScore === cutoff) {
+    const ids = group.filter(entry => entry.matchScore === cutoff).map(entry => entry.job.id);
+    try {
+      const rows = await prisma.$queryRaw<Array<{ id: string; similarity: number }>>`
+        SELECT j.id, 1 - (j.embedding <=> p.embedding) AS similarity
+        FROM "JobLead" j JOIN "CandidateProfile" p ON p."userId" = ${userId}
+        WHERE j.id = ANY(${ids}::text[]) AND j.embedding IS NOT NULL AND p.embedding IS NOT NULL
+      `;
+      const similarity = new Map(rows.map(row => [row.id, Number(row.similarity) || 0]));
+      group.sort((a, b) => b.matchScore - a.matchScore ||
+        (similarity.get(b.job.id) ?? 0) - (similarity.get(a.job.id) ?? 0));
+    } catch {
+      // Freshest imports win ties when the optional vector extension is unavailable.
+    }
   }
+  group.splice(leadsSyncLimit);
 }
 
 export async function syncUserQueue(userId: string, options: { skipAi?: boolean } = {}) {
@@ -119,81 +250,69 @@ export async function syncUserQueue(userId: string, options: { skipAi?: boolean 
   const existing = await prisma.queueItem.findMany({ where: { userId }, include: { jobLead: true } });
   const byLead = new Map(existing.map(i => [i.jobLeadId, i]));
   const rankProfile = candidateForRank(user.profile);
-  const foreignRequested = user.profile?.location
-    ? isExplicitForeignLocationQuery([user.profile.location.toLowerCase()])
-    : false;
+  const now = new Date();
+  const openWhere = { ownerId: null, discoveryExcluded: false, linkStatus: 'OPEN' as const,
+    OR: [{ deadline: null }, { deadline: { gt: now } }] };
 
-  const vectorShortlist = user.profile
-    ? await findPgVectorGlobalShortlist(userId, !foreignRequested, user.profile.yearsOfExperience)
-    : null;
-
-  const global = vectorShortlist
-    ? await prisma.jobLead.findMany({ where: { id: { in: [...vectorShortlist.keys()] }, ownerId: null, linkStatus: 'OPEN' } })
-    : await prisma.jobLead.findMany({ where: { ownerId: null, linkStatus: 'OPEN' }, orderBy: { scrapedAt: 'desc' }, take: 400 });
-
-  const staleForeignIds = foreignRequested
-    ? []
-    : existing
-        .filter(item => item.jobLead.ownerId === null && item.status === 'QUEUED' && classifyJobRegion(item.jobLead) === 'FOREIGN')
-        .map(item => item.id);
-  const staleForeignSet = new Set(staleForeignIds);
-
-  // 1. Score existing modifiable items and new global items (ordered by pgvector similarity when available)
   const scoredExisting = existing
-    .filter(item => !staleForeignSet.has(item.id) && (item.jobLead.ownerId === userId || item.status === 'QUEUED'))
-    .map(item => ({ item, job: item.jobLead, ...rank(item.jobLead, rankProfile) }));
+    .filter(item => item.status === 'QUEUED' && !item.emailDispatch && availableForMatching(item.jobLead, now))
+    .map(item => ({ item, job: item.jobLead, ...evaluateMatch(item.jobLead, rankProfile, now) }));
 
-  const scoredNewGlobal = global
-    .filter(j => !byLead.has(j.id) && (foreignRequested || classifyJobRegion(j) !== 'FOREIGN'))
-    .map(job => {
-      const base = rank(job, rankProfile);
-      const vecSim = vectorShortlist?.get(job.id);
-      if (vecSim !== undefined) {
-        return { job, matchScore: Math.max(base.matchScore, Math.round(vecSim * 100)), matchReason: base.matchReason };
+  const groups = new Map<string, RankedJob[]>();
+  const review: RankedJob[] = [];
+  const reviewSlots = Math.max(0, leadsSyncLimit - scoredExisting.filter(
+    entry => entry.decision === 'review' && entry.job.ownerId === null,
+  ).length);
+  let cursor: string | undefined;
+  do {
+    const batch: JobLead[] = await prisma.jobLead.findMany({
+      where: openWhere, orderBy: [{ scrapedAt: 'desc' }, { id: 'asc' }], take: 400,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    for (const job of batch) {
+      if (byLead.has(job.id) || !availableForMatching(job, now)) continue;
+      const { decision, matchScore, matchReason } = evaluateMatch(job, rankProfile, now);
+      if (decision === 'review' && rankProfile?.targetRoles.length && review.length < reviewSlots) {
+        review.push({ job, matchScore, matchReason });
       }
-      return { job, ...base };
-    })
-    .sort((a, b) => b.matchScore - a.matchScore);
+      if (decision !== 'eligible' || matchScore < minimumMatch) continue;
+      const region = classifyJobRegion(job);
+      const group = groups.get(region) || [];
+      group.push({ job, matchScore, matchReason });
+      groups.set(region, group);
+    }
+    for (const group of groups.values()) await trimGroup(group, userId);
+    cursor = batch.length === 400 ? batch[batch.length - 1].id : undefined;
+  } while (cursor);
+  const scoredNewGlobal = [...groups.values()].flat().sort((a, b) => b.matchScore - a.matchScore);
 
-  // 2. Pass top 12-15 hybrid-matched jobs + owned leads into Stage-2 aiRankJobs
+  const eligibleNewGlobal = regionalSelection(scoredNewGlobal, rankProfile, leadsSyncLimit);
   const key = options.skipAi ? '' : resolveKey(user.geminiApiKeyEnc);
-  const shortlistPool: AiJob[] = [
-    ...scoredExisting.filter(s => s.job.ownerId === userId || s.matchScore >= aiShortlistThreshold).map(s => s.job),
-    ...scoredNewGlobal
-      .filter(s => vectorShortlist !== null || s.matchScore >= aiShortlistThreshold)
-      .slice(0, 15)
-      .map(s => s.job),
-  ].slice(0, aiBatchLimit);
-  const aiScores = key && user.profile ? await aiRankJobs(key, user.profile, shortlistPool) : new Map();
+  if (key && user.profile) {
+    const survivors = [...scoredExisting.filter(entry => entry.decision === 'eligible' && entry.matchScore >= minimumMatch), ...eligibleNewGlobal]
+      .sort((a, b) => b.matchScore - a.matchScore);
+    const top = regionalSelection(survivors, rankProfile).slice(0, 12);
+    const evidence = await jobMatchEvidence(key, user.profile, top.map(entry => entry.job));
+    for (const entry of top) {
+      const detail = evidence.get(entry.job.id);
+      if (detail) entry.matchReason += '\n' + detail;
+    }
+  }
 
-  const updates: Promise<unknown>[] = staleForeignIds.length
-    ? [prisma.queueItem.deleteMany({ where: { id: { in: staleForeignIds } } })]
-    : [];
+  const updates: Promise<unknown>[] = [];
   for (const entry of scoredExisting) {
-    const refined = aiScores.get(entry.job.id) ?? { matchScore: entry.matchScore, matchReason: entry.matchReason };
+    const refined = { matchScore: entry.matchScore, matchReason: entry.matchReason };
     if (entry.item.matchScore !== refined.matchScore || entry.item.matchReason !== refined.matchReason) {
       updates.push(prisma.queueItem.update({ where: { id: entry.item.id }, data: refined }));
     }
   }
 
   const name = user.profile?.fullName || user.name;
-  const matchedNewGlobal = scoredNewGlobal
-    .map(entry => ({ job: entry.job, ...(aiScores.get(entry.job.id) ?? { matchScore: entry.matchScore, matchReason: entry.matchReason }) }))
-    .filter(entry => entry.matchScore >= minimumMatch)
-    .sort((a, b) => b.matchScore - a.matchScore);
-  const eligibleNewGlobal = foreignRequested
-    ? matchedNewGlobal.slice(0, leadsSyncLimit)
-    : selectIndiaPreferredMix(
-        matchedNewGlobal.filter(entry => classifyJobRegion(entry.job) !== 'FOREIGN'),
-        entry => classifyJobRegion(entry.job),
-        { limit: leadsSyncLimit, targetIndiaRatio: env.INDIA_PREFERENCE_RATIO, allowGlobalFallbackWhenEmpty: true },
-      );
-
-  for (const { job, ...match } of eligibleNewGlobal) {
+  for (const { job, ...match } of [...eligibleNewGlobal, ...review]) {
     updates.push(
       prisma.queueItem.upsert({
         where: { userId_jobLeadId: { userId, jobLeadId: job.id } },
-        create: { userId, jobLeadId: job.id, ...match, ...basicDraft(job, name) },
+        create: { userId, jobLeadId: job.id, ...match, ...(match.matchScore >= minimumMatch ? basicDraft(job, name) : {}) },
         update: match,
       }),
     );
@@ -203,97 +322,25 @@ export async function syncUserQueue(userId: string, options: { skipAi?: boolean 
 
 export async function prepareQueues() {
   const users = await prisma.user.findMany({ select: { id: true, name: true, profile: true, geminiApiKeyEnc: true } });
-  let fallbackGlobalCache: Awaited<ReturnType<typeof prisma.jobLead.findMany>> | null = null;
   let failures = 0;
-
   for (const user of users) {
-    const existing = await prisma.queueItem.findMany({ where: { userId: user.id }, include: { jobLead: true } });
-    const byLead = new Map(existing.map(i => [i.jobLeadId, i]));
-    const rankProfile = candidateForRank(user.profile);
+    await syncUserQueue(user.id);
     const key = resolveKey(user.geminiApiKeyEnc);
-    const foreignRequested = user.profile?.location
-      ? isExplicitForeignLocationQuery([user.profile.location.toLowerCase()])
-      : false;
-
-    const vectorShortlist = user.profile
-      ? await findPgVectorGlobalShortlist(user.id, !foreignRequested, user.profile.yearsOfExperience)
-      : null;
-
-    const global = vectorShortlist
-      ? await prisma.jobLead.findMany({ where: { id: { in: [...vectorShortlist.keys()] }, ownerId: null, linkStatus: 'OPEN' } })
-      : (fallbackGlobalCache ??= await prisma.jobLead.findMany({ where: { ownerId: null, linkStatus: 'OPEN' }, orderBy: { scrapedAt: 'desc' }, take: 400 }));
-
-    const rankedGlobal = global
-      .filter(j => !byLead.has(j.id) || byLead.get(j.id)?.status === 'QUEUED')
-      .map(job => {
-        const base = rank(job, rankProfile);
-        const vecSim = vectorShortlist?.get(job.id);
-        return vecSim !== undefined
-          ? { job, matchScore: Math.max(base.matchScore, Math.round(vecSim * 100)), matchReason: base.matchReason }
-          : { job, ...base };
-      })
-      .sort((a, b) => b.matchScore - a.matchScore);
-
-    const ownedQueued = existing
-      .filter(({ jobLead: job, status }) => job.ownerId === user.id && status === 'QUEUED' && job.linkStatus !== 'EXPIRED')
-      .map(({ jobLead: job }) => ({ job, ...rank(job, rankProfile) }));
-
-    const shortlistPool: AiJob[] = [
-      ...ownedQueued.map(s => s.job),
-      ...rankedGlobal
-        .filter(s => vectorShortlist !== null || s.matchScore >= aiShortlistThreshold)
-        .slice(0, 15)
-        .map(s => s.job),
-    ].slice(0, aiBatchLimit);
-    const aiScores = key && user.profile ? await aiRankJobs(key, user.profile, shortlistPool) : new Map();
-
-    const refinedGlobal = rankedGlobal
-      .map(entry => ({ job: entry.job, ...(aiScores.get(entry.job.id) ?? { matchScore: entry.matchScore, matchReason: entry.matchReason }) }))
-      .sort((a, b) => b.matchScore - a.matchScore);
-    const rawMatching = refinedGlobal.filter(item => item.matchScore >= minimumMatch);
-    const matching = foreignRequested
-      ? rawMatching.slice(0, leadsSyncLimit)
-      : selectIndiaPreferredMix(
-          rawMatching.filter(item => classifyJobRegion(item.job) !== 'FOREIGN'),
-          item => classifyJobRegion(item.job),
-          { limit: leadsSyncLimit, targetIndiaRatio: env.INDIA_PREFERENCE_RATIO, allowGlobalFallbackWhenEmpty: true },
-        );
-    const matchingIds = new Set(matching.map(item => item.job.id));
-
-    for (const { job, ...match } of refinedGlobal) {
-      if (matchingIds.has(job.id)) continue;
-      const saved = byLead.get(job.id);
-      if (saved && (saved.matchScore !== match.matchScore || saved.matchReason !== match.matchReason)) {
-        await prisma.queueItem.updateMany({ where: { id: saved.id, status: 'QUEUED' }, data: match });
-      }
-    }
-
-    const candidates = [
-      ...matching,
-      ...ownedQueued.map(entry => ({ job: entry.job, ...(aiScores.get(entry.job.id) ?? { matchScore: entry.matchScore, matchReason: entry.matchReason }) })),
-    ];
-
-    let aiDraftsUsed = 0;
-    for (const { job, ...match } of candidates) {
-      const existingItem = byLead.get(job.id);
+    if (!key) continue;
+    const now = new Date();
+    const queued = await prisma.queueItem.findMany({
+      where: eligibleQueueItems(user.id, now),
+      include: { jobLead: true }, orderBy: { matchScore: 'desc' },
+    });
+    const matches = currentRecommendations(queued, candidateForRank(user.profile), now);
+    for (const item of morningSelection(matches).slice(0, 12)) {
+      const job = item.jobLead;
       const fallback = basicDraft(job, user.profile?.fullName || user.name);
-      let draft = existingItem?.coldEmailBody ? undefined : fallback;
-      const shouldAiDraft =
-        match.matchScore >= minimumMatch &&
-        key &&
-        (job.ownerId === user.id || aiDraftsUsed < curatedLimit) &&
-        (!existingItem?.coldEmailBody || existingItem.coldEmailBody === fallback.coldEmailBody);
-      if (shouldAiDraft) {
-        if (job.ownerId === null) aiDraftsUsed++;
-        try {
-          draft = await generateOutreachDraft(key, user.name, user.profile, job);
-        } catch { failures++; }
-      }
-      await prisma.queueItem.upsert({
-        where: { userId_jobLeadId: { userId: user.id, jobLeadId: job.id } },
-        create: { userId: user.id, jobLeadId: job.id, ...match, ...(draft || fallback) },
-        update: { ...match, ...draft },
-      });
+      if (item.coldEmailBody && item.coldEmailBody !== fallback.coldEmailBody) continue;
+      try {
+        const draft = await generateOutreachDraft(key, user.name, user.profile, job);
+        await prisma.queueItem.updateMany({ where: { id: item.id, status: 'QUEUED' }, data: draft });
+      } catch { failures++; }
     }
   }
   return failures;

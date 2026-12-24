@@ -1,56 +1,29 @@
-function parseConnection(connection) {
-  if (!connection) throw new Error('Connect your Refill pairing string in the extension popup first.');
-  const api = new URL(connection);
-  const token = api.hash.slice(1);
-  const isLocalHttp = api.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(api.hostname);
-  if (
-    !/^[a-f0-9]{64}$/.test(token) ||
-    api.pathname !== '/' ||
-    api.search ||
-    api.username ||
-    api.password ||
-    !(api.protocol === 'https:' || isLocalHttp)
-  ) {
-    throw new Error('Invalid pairing string. Generate a fresh one in Refill Integrations.');
-  }
-  return { origin: api.origin, token };
-}
+chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
-async function apiCall(path, method, body) {
-  const { connection } = await chrome.storage.local.get('connection');
-  const { origin, token } = parseConnection(connection);
-  const headers = { Authorization: 'Bearer ' + token };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-
-  const response = await fetch(origin + path, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    credentials: 'omit',
-    redirect: 'error',
-    cache: 'no-store',
-    signal: AbortSignal.timeout(30000),
+async function request(path, method, body) {
+  const { device } = await chrome.storage.local.get('device');
+  if (!device) throw Error('Connect your profile in the extension first.');
+  const response = await fetch(device.origin + '/api/extension/' + path, {
+    method, credentials: 'omit', cache: 'no-store', redirect: 'error',
+    headers: { Authorization: 'Bearer ' + device.token, ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000),
   });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new Error(payload?.error || (response.status === 404 ? 'Parse your resume in Refill first.' : 'Request failed (' + response.status + ').'));
-  }
-  return payload;
+  const data = await response.json().catch(() => null);
+  if (response.status === 401) await chrome.storage.local.remove('device');
+  if (!response.ok) throw Error(data?.error || 'Unable to reach the Refill API.');
+  if (!data && method !== 'DELETE') throw Error('Check your Refill server address.');
+  return data;
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (!message || !message.type) return false;
-  if (message.type === 'REFILL_ASK_BOT') {
-    apiCall('/api/extension/answer-question', 'POST', message.payload)
-      .then(data => sendResponse({ ok: true, data }))
-      .catch(err => sendResponse({ ok: false, error: err?.message || 'Unable to answer right now.' }));
-    return true;
-  }
-  if (message.type === 'REFILL_GET_PROFILE') {
-    apiCall('/api/extension/profile', 'GET')
-      .then(data => sendResponse({ ok: true, data }))
-      .catch(err => sendResponse({ ok: false, error: err?.message || 'Unable to load profile.' }));
-    return true;
-  }
-  return false;
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id) return false;
+  const popup = sender.url === chrome.runtime.getURL('popup.html');
+  let task;
+  if (popup && message.type === 'profile') task = request('profile', 'GET');
+  else if (popup && message.type === 'disconnect') task = request('connection', 'DELETE');
+  else if (sender.tab && sender.frameId === 0 && message.type === 'REFILL_ASK_BOT') {
+    task = request('answer-question', 'POST', message.payload);
+  } else return false;
+  task.then(data => reply({ ok: true, data })).catch(err => reply({ ok: false, error: err.message }));
+  return true;
 });

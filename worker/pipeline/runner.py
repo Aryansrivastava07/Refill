@@ -7,6 +7,8 @@ from typing import Any
 
 from worker.crawlers.ats_crawler import crawl_ats_companies
 from worker.crawlers.jobspy_crawler import crawl_jobspy
+from worker.crawlers.search_index import discover_index
+from worker.crawlers.company_sites import crawl_company_sitemaps
 from worker.crawlers.telegram_crawler import crawl_telegram_channels
 from worker.crawlers.unstop_crawler import crawl_unstop
 from worker.db import WorkerDB
@@ -27,7 +29,7 @@ logger = logging.getLogger(__name__)
 def _to_canonical(raw: RawJobPost, meta: EnrichedJobMetadata) -> CanonicalJob | None:
     if not meta.is_valid_job_post:
         return None
-    if not meta.is_india_eligible and meta.work_mode != "REMOTE":
+    if not meta.is_india_eligible:
         return None
 
     company = (meta.company or raw.company or "Employer").strip()[:120]
@@ -40,6 +42,8 @@ def _to_canonical(raw: RawJobPost, meta: EnrichedJobMetadata) -> CanonicalJob | 
 
     bucket = city_bucket(meta.india_cities, raw.location, meta.work_mode)
     dedup_hash = compute_dedup_hash(company, norm_role, bucket)
+    if raw.source_type in {"GREENHOUSE", "LEVER", "ASHBY"} and apply_url:
+        dedup_hash = compute_dedupe_key(raw.source_channel, "", apply_url)
     dedupe_key = compute_dedupe_key(company, role, apply_url or source_url or dedup_hash)
     location = ", ".join(meta.india_cities) if meta.india_cities else (raw.location or "India")
 
@@ -48,6 +52,9 @@ def _to_canonical(raw: RawJobPost, meta: EnrichedJobMetadata) -> CanonicalJob | 
         exp_text = f"{meta.min_years_exp:g}-{meta.max_years_exp:g} yrs"
     elif meta.min_years_exp is not None:
         exp_text = f"{meta.min_years_exp:g}+ yrs"
+
+    elif meta.max_years_exp is not None:
+        exp_text = f"up to {meta.max_years_exp:g} yrs"
 
     comp = raw.compensation
     if not comp and meta.salary_min_lpa is not None:
@@ -92,11 +99,12 @@ def _to_canonical(raw: RawJobPost, meta: EnrichedJobMetadata) -> CanonicalJob | 
     return job
 
 
-def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int | None = None) -> dict[str, Any]:
+def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int | None = None,
+              source: str = "all") -> dict[str, Any]:
     env_cap = os.environ.get("MAX_LLM_ENRICH_PER_RUN")
-    default_budget = int(env_cap) if env_cap else (120 if os.environ.get("GROQ_API_KEY") else 35)
+    default_budget = max(0, int(env_cap or 0))
     if max_llm is not None:
-        budget = max_llm
+        budget = max(0, max_llm)
     elif dry_run:
         budget = min(default_budget, 15)
         logger.info("Dry-run capping LLM enrichment to %d items (pass --max-llm to override).", budget)
@@ -105,35 +113,30 @@ def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int 
     db = None if dry_run or not os.environ.get("DATABASE_URL") else WorkerDB()
 
     raw_posts: list[RawJobPost] = []
+    pending_watermarks: dict[str, int] = {}
+    snapshots: dict[str, list[str]] = {}
     try:
         logger.info("Starting crawl profile=%s (dry_run=%s)...", profile, dry_run)
-        if profile == "telegram":
-            raw_posts.extend(
-                crawl_telegram_channels(
-                    get_watermark=db.get_watermark if db else None,
-                    set_watermark=db.set_watermark if db else None,
-                    dry_run=dry_run,
-                )
-            )
-        elif profile == "ats":
-            raw_posts.extend(crawl_ats_companies(profile="full"))
-        elif profile == "fresh-india":
-            raw_posts.extend(crawl_jobspy(profile="fresh-india"))
-            raw_posts.extend(crawl_unstop(pages=2))
-            raw_posts.extend(crawl_ats_companies(profile="fresh-india"))
-        elif profile == "full":
-            raw_posts.extend(crawl_ats_companies(profile="full"))
-            raw_posts.extend(crawl_jobspy(profile="full"))
-            raw_posts.extend(crawl_unstop(pages=5))
-            raw_posts.extend(
-                crawl_telegram_channels(
-                    get_watermark=db.get_watermark if db else None,
-                    set_watermark=db.set_watermark if db else None,
-                    dry_run=dry_run,
-                )
-            )
-        else:
+        if profile not in {"telegram", "ats", "fresh-india", "full"}:
             raise ValueError(f"Unknown crawl profile: {profile}")
+        index_posts, tenants = discover_index() if source in {"all", "ats"} and profile in {"fresh-india", "full"} else ([], set())
+        if profile in {"telegram", "full"} and source in {"all", "telegram"}:
+            raw_posts.extend(
+                crawl_telegram_channels(
+                    get_watermark=db.get_watermark if db else None,
+                    set_watermark=pending_watermarks.__setitem__,
+                    dry_run=dry_run,
+                )
+            )
+        if profile == "full" and source in {"all", "company"}:
+            raw_posts.extend(crawl_company_sitemaps())
+        if profile in {"ats", "fresh-india", "full"} and source in {"all", "ats"}:
+            raw_posts.extend(crawl_ats_companies(profile=profile, discovered=tenants, snapshots=snapshots))
+        if profile in {"fresh-india", "full"}:
+            if source in {"all", "jobspy"}:
+                raw_posts.extend(crawl_jobspy(profile=profile))
+            if source in {"all", "unstop"}:
+                raw_posts.extend(crawl_unstop(pages=2 if profile == "fresh-india" else 5))
 
         parsed_pairs: list[tuple[RawJobPost, EnrichedJobMetadata]] = [
             (raw, deterministic_parse(raw)) for raw in raw_posts
@@ -169,10 +172,19 @@ def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int 
                         logger.info("LLM enrichment progress: %d/%d", done_count, llm_calls)
 
         canonical: list[CanonicalJob] = []
+        observations = [(post.source_channel, post.source_url, None, post.model_dump_json(),
+                         "index_lead_unverified") for post in index_posts]
         for raw, meta in parsed_pairs:
             job = _to_canonical(raw, meta)
             if job:
                 canonical.append(job)
+            url = raw.source_url or raw.apply_url
+            if url and db:
+                reason = "canonical_candidate" if job else (
+                    "invalid_post" if not meta.is_valid_job_post else
+                    "outside_india" if not meta.is_india_eligible else "missing_destination"
+                )
+                observations.append((raw.source_channel, url, raw.apply_url, raw.model_dump_json(), reason))
 
         deduped = deduplicate_canonical_jobs(canonical)
         db_stats = {"processed": len(deduped), "inserted": 0, "updated": 0}
@@ -183,7 +195,9 @@ def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int 
             skip_hashes, skip_urls = db.find_already_embedded(deduped)
             embed_canonical_jobs(deduped, skip_hashes=skip_hashes, skip_urls=skip_urls)
             db_stats = db.upsert_canonical_jobs(deduped)
-            if profile == "full":
+            db.record_observations(observations, pending_watermarks)
+            db.reconcile_snapshots(snapshots)
+            if profile == "full" and source in {"all", "ats"}:
                 pruned = db.prune_stale_jobs(30)
             logger.info("Postgres upsert finished: %s", db_stats)
 

@@ -86,7 +86,8 @@ def deduplicate_canonical_jobs(
     url_to_hash: dict[str, str] = {}
 
     for job in jobs:
-        if not is_fresh_job(job.posted_at, now=now, max_age_days=max_age_days):
+        verified_employer = job.source_type in {"GREENHOUSE", "LEVER", "ASHBY"} or job.source_channel.startswith("company:")
+        if not verified_employer and not is_fresh_job(job.posted_at, now=now, max_age_days=max_age_days):
             continue
 
         existing_key = by_hash.get(job.dedup_hash)

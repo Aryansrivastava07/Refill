@@ -22,7 +22,7 @@ const sampleProfile = {
   parsedJson: { projects: ['Checkout Flow Redesign in React & TypeScript'] },
 };
 
-const dummyEncKey = encryptSecret('AIzaSyDummyTestGeminiKey1234567890');
+const { encrypted: dummyEncKey } = encryptSecret('AIzaSyDummyTestGeminiKey1234567890');
 
 test('answerApplicationQuestion handles deterministic profile questions with zero AI calls', async () => {
   let calledAi = false;

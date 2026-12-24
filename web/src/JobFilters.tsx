@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Search, X } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import { Check, ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react'
 import { normalizeSkillKey } from './JobFacts'
 
 export type FilterableJob = {
@@ -212,18 +213,27 @@ export function JobFiltersBar({
 }) {
   const roleListId = useId()
   const [skillsOpen, setSkillsOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [skillQuery, setSkillQuery] = useState('')
   const popRef = useRef<HTMLDivElement>(null)
+  const moreRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!skillsOpen) return
+    if (!skillsOpen && !moreOpen) return
     const onPointer = (event: MouseEvent) => {
-      if (popRef.current && !popRef.current.contains(event.target as Node)) {
+      const target = event.target as Node
+      if (skillsOpen && popRef.current && !popRef.current.contains(target)) {
         setSkillsOpen(false)
+      }
+      if (moreOpen && moreRef.current && !moreRef.current.contains(target)) {
+        setMoreOpen(false)
       }
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSkillsOpen(false)
+      if (event.key === 'Escape') {
+        setSkillsOpen(false)
+        setMoreOpen(false)
+      }
     }
     document.addEventListener('mousedown', onPointer)
     document.addEventListener('keydown', onKey)
@@ -231,7 +241,7 @@ export function JobFiltersBar({
       document.removeEventListener('mousedown', onPointer)
       document.removeEventListener('keydown', onKey)
     }
-  }, [skillsOpen])
+  }, [skillsOpen, moreOpen])
 
   const roleSuggestions = useMemo(() => {
     const names = new Set<string>()
@@ -287,6 +297,11 @@ export function JobFiltersBar({
   )
 
   const activeCount = countActiveFilters(filters)
+  const secondaryCount =
+    (filters.ctc ? 1 : 0) +
+    (filters.workMode ? 1 : 0) +
+    (filters.source ? 1 : 0) +
+    (filters.status ? 1 : 0)
 
   function toggleSkill(label: string) {
     const targetKey = normalizeSkillKey(label)
@@ -297,113 +312,169 @@ export function JobFiltersBar({
     onChange({ ...filters, skills: nextSkills })
   }
 
-  return <section className="filters-wrap" aria-label="Filter jobs">
-    <div className="filters-bar">
-      <div className="filters">
-        <label>Role
-          <input
-            type="search"
-            list={roleListId}
-            value={filters.role}
-            onChange={e => onChange({ ...filters, role: e.target.value })}
-            placeholder="e.g. React, SDE-1, Backend"
-          />
-          <datalist id={roleListId}>
-            {roleSuggestions.map(r => <option key={r} value={r}/>)}
-          </datalist>
-        </label>
+  return <section className="stitch-filters-wrap" aria-label="Filter jobs">
+    <div className="stitch-filter-bar">
+      <label className="stitch-filter-search">
+        <Search size={15} aria-hidden="true" className="stitch-filter-search-icon" />
+        <input
+          type="search"
+          aria-label="Search role or company"
+          list={roleListId}
+          value={filters.role}
+          onChange={e => onChange({ ...filters, role: e.target.value })}
+          placeholder="Search role or company…"
+        />
+        <datalist id={roleListId}>
+          {roleSuggestions.map(r => <option key={r} value={r} />)}
+        </datalist>
+      </label>
 
-        <label>Experience
-          <select value={filters.experience} onChange={e => onChange({ ...filters, experience: e.target.value })}>
-            <option value="">All levels</option>
+      <div className="stitch-filter-actions">
+        <label className="stitch-filter-select-wrap">
+          <span className="sr-only">Experience</span>
+          <select
+            aria-label="Experience"
+            value={filters.experience}
+            onChange={e => onChange({ ...filters, experience: e.target.value })}
+          >
+            <option value="">Experience: All</option>
             {experienceOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
           </select>
         </label>
 
-        <div className="filter-field" ref={popRef}>
-          <span className="filter-label">Skills</span>
-          <div className="multi-select">
-            <button
-              type="button"
-              className={'multi-select-btn' + (filters.skills.length ? ' has-active' : '')}
-              aria-expanded={skillsOpen}
-              aria-haspopup="true"
-              onClick={() => setSkillsOpen(o => !o)}
-            >
-              <span>{filters.skills.length ? `Skills (${filters.skills.length})` : 'Select skills'}</span>
-              <ChevronDown size={15} aria-hidden="true"/>
-            </button>
-            {skillsOpen && (
-              <div className="skills-popover" role="group" aria-label="Filter by skills">
-                <div className="skills-popover-head">
-                  <label className="skills-search">
-                    <Search size={14} aria-hidden="true"/>
-                    <input
-                      type="search"
-                      value={skillQuery}
-                      onChange={e => setSkillQuery(e.target.value)}
-                      placeholder="Filter skills…"
-                      autoFocus
-                    />
-                  </label>
-                  {filters.skills.length > 0 && (
-                    <button type="button" className="btn-compact" onClick={() => onChange({ ...filters, skills: [] })}>Clear</button>
-                  )}
-                </div>
-                <div className="skills-checkbox-list">
-                  {visibleSkillOptions.length > 0 ? visibleSkillOptions.map(opt => (
-                    <label key={opt.key} className="skill-check-item">
-                      <input
-                        type="checkbox"
-                        checked={opt.checked}
-                        onChange={() => toggleSkill(opt.label)}
-                      />
-                      <span className="skill-check-text">{opt.label}</span>
-                      <small>{opt.count}</small>
-                    </label>
-                  )) : <p className="muted">No skills match “{skillQuery}”.</p>}
-                </div>
+        <div className="stitch-popover-anchor" ref={popRef}>
+          <button
+            type="button"
+            className={'stitch-filter-btn' + (filters.skills.length ? ' is-active' : '')}
+            aria-expanded={skillsOpen}
+            aria-haspopup="true"
+            onClick={() => { setSkillsOpen(o => !o); setMoreOpen(false) }}
+          >
+            <span>Skills{filters.skills.length ? ` (${filters.skills.length})` : ''}</span>
+            <ChevronDown size={14} aria-hidden="true" />
+          </button>
+          {skillsOpen && (
+            <div className="skills-popover" role="group" aria-label="Filter by skills">
+              <div className="skills-popover-head">
+                <label className="skills-search">
+                  <Search size={14} aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={skillQuery}
+                    onChange={e => setSkillQuery(e.target.value)}
+                    placeholder="Filter skills…"
+                    autoFocus
+                  />
+                </label>
+                {filters.skills.length > 0 && (
+                  <button type="button" className="btn-compact" onClick={() => onChange({ ...filters, skills: [] })}>Clear</button>
+                )}
               </div>
-            )}
-          </div>
+              <div className="skills-checkbox-list">
+                {visibleSkillOptions.length > 0 ? visibleSkillOptions.map(opt => (
+                  <label key={opt.key} className="skill-check-item">
+                    <input
+                      type="checkbox"
+                      checked={opt.checked}
+                      onChange={() => toggleSkill(opt.label)}
+                    />
+                    <span className="skill-check-text">{opt.label}</span>
+                    <small>{opt.count}</small>
+                  </label>
+                )) : <p className="muted">No skills match “{skillQuery}”.</p>}
+              </div>
+            </div>
+          )}
         </div>
 
-        <label>CTC / Salary
-          <select value={filters.ctc} onChange={e => onChange({ ...filters, ctc: e.target.value })}>
-            <option value="">Any CTC</option>
-            {ctcOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-          </select>
-        </label>
+        <div className="stitch-popover-anchor" ref={moreRef}>
+          <button
+            type="button"
+            className={'stitch-filter-btn' + (moreOpen || secondaryCount > 0 ? ' is-active' : '')}
+            aria-expanded={moreOpen}
+            aria-haspopup="true"
+            onClick={() => { setMoreOpen(v => !v); setSkillsOpen(false) }}
+          >
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>{secondaryCount > 0 ? `Filters (${secondaryCount})` : 'Filters'}</span>
+          </button>
+          <AnimatePresence initial={false}>
+            {moreOpen && (
+              <motion.div
+                className="stitch-filters-popover"
+                role="group"
+                aria-label="More filters"
+                initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+              >
+                <div className="stitch-filters-popover-grid">
+                  <label>
+                    <span>CTC / Salary</span>
+                    <select value={filters.ctc} onChange={e => onChange({ ...filters, ctc: e.target.value })}>
+                      <option value="">Any CTC</option>
+                      {ctcOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                    </select>
+                  </label>
 
-        <label>Work mode
-          <select value={filters.workMode} onChange={e => onChange({ ...filters, workMode: e.target.value })}>
-            <option value="">All modes</option>
-            {workModeOptions.map(m => <option key={m} value={m}>{formatLabel(m)}</option>)}
-          </select>
-        </label>
+                  <label>
+                    <span>Work mode</span>
+                    <select value={filters.workMode} onChange={e => onChange({ ...filters, workMode: e.target.value })}>
+                      <option value="">All modes</option>
+                      {workModeOptions.map(m => <option key={m} value={m}>{formatLabel(m)}</option>)}
+                    </select>
+                  </label>
 
-        <label>Source
-          <select value={filters.source} onChange={e => onChange({ ...filters, source: e.target.value })}>
-            <option value="">All sources</option>
-            {sourceOptions.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </label>
+                  <label>
+                    <span>Source</span>
+                    <select value={filters.source} onChange={e => onChange({ ...filters, source: e.target.value })}>
+                      <option value="">All sources</option>
+                      {sourceOptions.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </label>
 
-        {showStatus && statusOptions.length > 0 && (
-          <label>Status
-            <select value={filters.status} onChange={e => onChange({ ...filters, status: e.target.value })}>
-              <option value="">All statuses</option>
-              {statusOptions.map(s => <option key={s} value={s}>{formatLabel(s)}</option>)}
-            </select>
-          </label>
+                  {showStatus && statusOptions.length > 0 && (
+                    <label>
+                      <span>Status</span>
+                      <select value={filters.status} onChange={e => onChange({ ...filters, status: e.target.value })}>
+                        <option value="">All statuses</option>
+                        {statusOptions.map(s => <option key={s} value={s}>{formatLabel(s)}</option>)}
+                      </select>
+                    </label>
+                  )}
+                </div>
+                <div className="stitch-filters-popover-foot">
+                  <button
+                    type="button"
+                    className="btn-compact"
+                    onClick={() => {
+                      onChange(emptyJobFilters)
+                      setSkillQuery('')
+                      setMoreOpen(false)
+                    }}
+                  >
+                    Reset all
+                  </button>
+                  <button type="button" className="btn-compact primary" onClick={() => setMoreOpen(false)}>
+                    Done
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {activeCount > 0 && (
+          <button
+            type="button"
+            className="stitch-filter-reset"
+            onClick={() => { onChange(emptyJobFilters); setSkillQuery('') }}
+          >
+            Reset ({activeCount})
+          </button>
         )}
       </div>
-
-      {activeCount > 0 && (
-        <button type="button" className="btn-compact" onClick={() => { onChange(emptyJobFilters); setSkillQuery('') }}>
-          Reset ({activeCount})
-        </button>
-      )}
     </div>
 
     {(filters.skills.length > 0 || activeCount > 0) && (
@@ -412,7 +483,7 @@ export function JobFiltersBar({
           <div className="active-filter-chips">
             {filters.skills.map(sk => (
               <button key={sk} type="button" className="active-skill-chip" onClick={() => toggleSkill(sk)} title={`Remove ${sk}`}>
-                <Check size={12} aria-hidden="true"/>{sk}<X size={12} aria-hidden="true"/>
+                <Check size={12} aria-hidden="true" />{sk}<X size={12} aria-hidden="true" />
               </button>
             ))}
           </div>

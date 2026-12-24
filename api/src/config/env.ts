@@ -51,6 +51,7 @@ const envSchema = z.object({
   FALLBACK_LLM_API_KEY: z.string().optional().default(''),
   FALLBACK_LLM_MODEL: z.string().optional().default(''),
   ENABLE_FREE_POLLINATIONS_FALLBACK: boolFlag(true),
+  ENABLE_DISCOVERY_LLM: boolFlag(false),
 
   // Backend-only source feature flags (never exposed as internal debug notes in UI)
   ENABLE_GREENHOUSE: boolFlag(true),
@@ -71,6 +72,9 @@ const envSchema = z.object({
   ASHBY_SLUGS: csvList('linear,perplexity'),
 
   TELEGRAM_BOT_USERNAME: z.string().regex(/^[a-zA-Z0-9_]*$/).default(''),
+  VAPID_PUBLIC_KEY: z.string().trim().default(''),
+  VAPID_PRIVATE_KEY: z.string().trim().default(''),
+  VAPID_SUBJECT: z.string().trim().default(''),
   TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional().default(''),
   TELEGRAM_WEBHOOK_URL: z.string().optional().default(''),

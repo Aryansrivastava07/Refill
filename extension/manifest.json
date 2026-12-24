@@ -1,13 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Refill Application Bot & Autofill",
-  "version": "2.1.0",
-  "description": "Floating AI assistant and ATS autofill for job application forms using your synced Refill resume. Never auto-submits.",
+  "name": "Refill · Application Assistant",
+  "version": "3.0.0",
+  "minimum_chrome_version": "106",
+  "description": "Fill empty contact fields and draft answers from your Refill profile on the application page you choose.",
   "permissions": [
     "activeTab",
+    "scripting",
     "storage"
   ],
-  "host_permissions": [
+  "optional_host_permissions": [
     "https://*/*",
     "http://localhost/*",
     "http://127.0.0.1/*"
@@ -16,27 +18,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_popup": "popup.html",
-    "default_title": "Refill Application Bot"
-  },
-  "content_scripts": [
-    {
-      "matches": [
-        "https://boards.greenhouse.io/*",
-        "https://job-boards.greenhouse.io/*",
-        "https://jobs.lever.co/*",
-        "https://jobs.ashbyhq.com/*",
-        "https://*.myworkdayjobs.com/*",
-        "https://www.naukri.com/*",
-        "https://in.indeed.com/*",
-        "https://internshala.com/*",
-        "https://unstop.com/*",
-        "https://wellfound.com/*",
-        "https://docs.google.com/forms/*",
-        "https://forms.gle/*"
-      ],
-      "js": ["content.js"],
-      "run_at": "document_idle"
-    }
-  ]
+    "default_title": "Refill Application Assistant",
+    "default_popup": "popup.html"
+  }
 }

@@ -1,10 +1,16 @@
+import { clearLocalDevice, discardShare, sharedPost, type SharedPost } from './lib/mobile'
+import { loadGoogle } from './SiteApply'
+import { WorkspaceChat } from './WorkspaceChat'
+import { ReferralHistory } from './SiteApply'
+import { ExtensionSetup } from './ExtensionSetup'
 import { Connections } from './Connections'
 import { LiveLeads, type Lead } from './LiveLeads'
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { motion } from 'motion/react'
 import { ApiError, request } from './lib/api'
-import { FileText, Loader2, Plus, RefreshCw, Upload, Pencil } from 'lucide-react'
+import { Eye, EyeOff, FileText, Loader2, Moon, Plus, RefreshCw, Sun, Upload, Pencil } from 'lucide-react'
 
-import { WorkspaceNav, tabs } from './WorkspaceNav'
+import { AppHeader, tabs } from './WorkspaceNav'
 import { ApplyBotWidget } from './ApplyBotWidget'
 import { CvBuilder } from './CvBuilder'
 import { Dialog } from './Dialog'
@@ -12,7 +18,7 @@ import { showToast } from './Toast'
 import './profile.css'
 
 type Account = { serverAi?: boolean, id: string, name: string, email: string, geminiKeyLast4: string | null }
-type Profile = { resumeFileName: string | null, updatedAt: string, parsedJson: {
+type Profile = { allowStretch?: boolean, allowAdjacentRoles?: boolean, onsiteCities?: string[], resumeFileName: string | null, updatedAt: string, parsedJson: {
   fullName: string, skills: string[], projects: string[], targetRoles: string[], email: string, phone: string, location: string,
   experienceLevel: string, yearsOfExperience: number | null, workModes: string[], linkedinUrl: string, githubUrl: string, portfolioUrl: string, rawResumeText: string,
 } }
@@ -26,37 +32,153 @@ async function upload(file: File) {
     reader.readAsDataURL(file)
   })
 }
-function TaskForm({ submit, label, busyLabel = 'Working…', children, done }: { submit: (form: FormData) => Promise<void>, label: string, busyLabel?: string, children?: ReactNode, done?: string }) {
-  const [busy, setBusy] = useState(false)
+type TaskFormProps = {
+  submit: (form: FormData) => Promise<void>
+  label: string
+  busyLabel?: string
+  children?: ReactNode
+  done?: string
+  remove?: { label: string, run: () => Promise<void> }
+}
+
+function TaskForm({ submit, label, busyLabel = 'Working…', children, done, remove }: TaskFormProps) {
+  const [busy, setBusy] = useState<'submit' | 'remove' | null>(null)
   const [error, setError] = useState('')
-  const [success, setSuccess] = useState(false)
+  const [success, setSuccess] = useState('')
   async function run(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
     const data = new FormData(form, (event.nativeEvent as SubmitEvent).submitter)
-    setBusy(true); setError(''); setSuccess(false)
+    const removing = remove && (event.nativeEvent as SubmitEvent).submitter?.getAttribute('name') === 'remove'
+    setBusy(removing ? 'remove' : 'submit'); setError(''); setSuccess('')
     try {
-      await submit(data)
+      if (removing) await remove.run()
+      else await submit(data)
       form.reset()
-      setSuccess(true)
-      if (done) showToast(done, 'success')
+      if (done && !removing) {
+        setSuccess(done)
+        showToast(done, 'success')
+      }
     } catch (e) {
       const msg = message(e)
       setError(msg)
       showToast(msg, 'error')
-    } finally { setBusy(false) }
+    } finally { setBusy(null) }
   }
-  return <form className="account-form" onSubmit={run}><fieldset disabled={busy}>{children}<button className="primary" type="submit">{busy && <Loader2 className="spin"/>}{busy ? busyLabel : label}</button></fieldset>{error && <p role="alert">{error}</p>}{success && done && <p role="status">{done}</p>}</form>
+  const submitButton = <button className="primary" type="submit">{busy === 'submit' ? <><Loader2 className="spin"/>{busyLabel}</> : label}</button>
+  return <form className="account-form" onSubmit={run}>
+    <fieldset disabled={busy !== null}>
+      {children}
+      {remove ? <div className="actions">
+        {submitButton}
+        <button className="btn-danger" name="remove" type="submit" formNoValidate>
+          {busy === 'remove' && <Loader2 className="spin"/>}{remove.label}
+        </button>
+      </div> : submitButton}
+    </fieldset>
+    {error && <p role="alert">{error}</p>}
+    {success && <p role="status">{success}</p>}
+  </form>
 }
-export function AuthForm({ enter }: { enter: (user: Account) => void }) {
+export function AuthForm({ enter, dark, onToggleDark }: { enter: (user: Account) => void; dark?: boolean; onToggleDark?: () => void }) {
   const [register, setRegister] = useState(false)
-  return <><div className="segments">{['Sign in', 'Create account'].map((label, i) => <button key={label} aria-pressed={register === Boolean(i)} onClick={() => setRegister(Boolean(i))}>{label}</button>)}</div>
-    <TaskForm key={String(register)} label={register ? 'Create account' : 'Sign in'} submit={async data => enter(await request('auth/' + (register ? 'register' : 'login'), 'POST', Object.fromEntries(data)))}>
-      {register && <label>Name<input name="name" autoComplete="name" required maxLength={100}/></label>}
-      <label>Email<input type="email" name="email" autoComplete="email" maxLength={254} required/></label>
-      <label>Password<input name="password" type="password" required minLength={register ? 12 : 1} maxLength={256} autoComplete={register ? 'new-password' : 'current-password'}/></label>
-      {register && <small>Use at least 12 characters.</small>}
-    </TaskForm></>
+  const [showPassword, setShowPassword] = useState(false)
+  const googleButton = useRef<HTMLDivElement>(null)
+  const onEnter = useRef(enter)
+  onEnter.current = enter
+  const [credential, setCredential] = useState('')
+  const [googleError, setGoogleError] = useState('')
+  useEffect(() => {
+    let active = true
+    if (import.meta.env.VITE_GOOGLE_CLIENT_ID) void loadGoogle().then(() => {
+      if (!active || !googleButton.current) return
+      const id = (window as unknown as { google: { accounts: { id: { initialize: (opts: object) => void, renderButton: (el: Element, opts: object) => void } } } }).google.accounts.id
+      id.initialize({ client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID, callback: async (r: { credential: string }) => {
+        if (!active) return
+        try { onEnter.current(await request<Account>('auth/google', 'POST', { credential: r.credential })) }
+        catch (e) { if (e instanceof ApiError && e.status === 409) setCredential(r.credential); setGoogleError(message(e)) }
+      } })
+      id.renderButton(googleButton.current, { theme: 'outline', size: 'large' })
+    }).catch(e => { if (active) setGoogleError(message(e)) })
+    return () => { active = false }
+  }, [])
+  return (
+    <div className="stitch-auth-page">
+      <div className="stitch-auth-topbar">
+        <a className="stitch-auth-back" href="#" onClick={discardShare}>← Back to home</a>
+        {onToggleDark && (
+          <button type="button" className="stitch-icon-btn" aria-label={dark ? 'Use light theme' : 'Use dark theme'} onClick={onToggleDark}>
+            {dark ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+        )}
+      </div>
+      <div className="auth-shell">
+        <motion.section
+          className="auth-card"
+          aria-label={register ? 'Create account' : 'Sign in'}
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }}
+        >
+          <div className="auth-head">
+            <div className="stitch-auth-brandmark" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                <rect x="2.5" y="2.5" width="11" height="11" rx="3" stroke="currentColor" strokeWidth="1.6" />
+                <path d="M5.5 8.2L7.3 10L10.8 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </div>
+            <h1>{register ? 'Create account' : 'Welcome back'}</h1>
+            <p>{sharedPost() ? 'Sign in to review the shared post before saving it.' : register ? 'Set up your calm workspace for morning matches, resumes, and tailored outreach.' : 'Sign in to your morning job queue and outreach workspace.'}</p>
+          </div>
+          <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
+            {['Sign in', 'Create account'].map((label, i) => (
+              <button
+                type="button"
+                role="tab"
+                key={label}
+                aria-selected={register === Boolean(i)}
+                aria-pressed={register === Boolean(i)}
+                onClick={() => setRegister(Boolean(i))}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <TaskForm key={String(register)} label={register ? 'Create account' : 'Sign in'} busyLabel={register ? 'Creating account…' : 'Signing in…'} submit={async data => enter(await request('auth/' + (register ? 'register' : 'login'), 'POST', Object.fromEntries(data)))}>
+            {register && <label><span>Full name</span><input name="name" autoComplete="name" required maxLength={100} placeholder="Aryan Srivastava" /></label>}
+            <label><span>Email</span><input type="email" name="email" autoComplete="email" maxLength={254} required placeholder="you@example.com" /></label>
+            <label>
+              <span>Password</span>
+              <div className="stitch-password-wrap">
+                <input name="password" type={showPassword ? 'text' : 'password'} required minLength={register ? 12 : 1} maxLength={256} autoComplete={register ? 'new-password' : 'current-password'} placeholder={register ? 'At least 12 characters' : 'Enter your password'} />
+                <button
+                  type="button"
+                  className="stitch-eye-btn"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowPassword(v => !v)}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </label>
+            {register && <small>Use at least 12 characters.</small>}
+          </TaskForm>
+          {import.meta.env.VITE_GOOGLE_CLIENT_ID && (
+            <>
+              <div className="auth-divider"><span>or continue with</span></div>
+              <div className="auth-google" ref={googleButton} />
+            </>
+          )}
+          {googleError && <p className="site-apply-alert" role="status">{googleError}</p>}
+          {credential && (
+            <TaskForm label="Link Google account" submit={async form => enter(await request('auth/google', 'POST', { credential, password: form.get('password') }))}>
+              <label><span>Confirm your Refill password</span><input type="password" name="password" required autoComplete="current-password" /></label>
+            </TaskForm>
+          )}
+        </motion.section>
+      </div>
+    </div>
+  )
 }
 function ProfileEditor({ profile, saved, close }: { profile: Profile | null, saved: (value: Profile) => void, close: () => void }) {
   const p: Profile['parsedJson'] = profile?.parsedJson ?? {
@@ -87,7 +209,9 @@ function ProfileEditor({ profile, saved, close }: { profile: Profile | null, sav
     setBusy(true)
     setError('')
     try {
-      saved(await request<Profile>('workspace/profile', 'PUT', { parsed, updatedAt: profile?.updatedAt ?? null }))
+      saved(await request<Profile>('workspace/profile', 'PUT', { parsed, updatedAt: profile?.updatedAt ?? null,
+        allowStretch: form.has('allowStretch'), allowAdjacentRoles: form.has('allowAdjacentRoles'),
+        onsiteCities: value('onsiteCities').split(',').map(city => city.trim()).filter(Boolean) }))
       close()
     } catch (err) {
       setError(message(err))
@@ -108,9 +232,14 @@ function ProfileEditor({ profile, saved, close }: { profile: Profile | null, sav
                 <option key={level} value={level}>{level === 'UNKNOWN' ? 'Unspecified' : level[0] + level.slice(1).toLowerCase()}</option>)}</select></label>
               <label>Years of experience<input type="number" name="yearsOfExperience" min={0} max={100} step={1} defaultValue={p.yearsOfExperience ?? ''}/></label>
               <label>Target roles (one per line)<textarea name="targetRoles" rows={3} defaultValue={p.targetRoles.join('\n')}/></label>
-              <fieldset className="edit-modes"><legend>Preferred work modes</legend>
+              <fieldset className="edit-modes"><legend>Accepted work modes</legend>
                 {['REMOTE', 'HYBRID', 'ONSITE', 'UNKNOWN'].map(mode =>
                   <label key={mode}><input type="checkbox" name="workModes" value={mode} defaultChecked={p.workModes.includes(mode)}/>{mode === 'UNKNOWN' ? 'Unspecified' : mode[0] + mode.slice(1).toLowerCase()}</label>)}
+              </fieldset>
+              <label>Onsite or hybrid cities (comma-separated, blank for any)<input name="onsiteCities" defaultValue={profile?.onsiteCities?.join(', ')}/></label>
+              <fieldset className="edit-modes"><legend>Include in recommendations</legend>
+                <label><input type="checkbox" name="allowStretch" defaultChecked={profile?.allowStretch ?? true}/>Roles requiring up to one more year</label>
+                <label><input type="checkbox" name="allowAdjacentRoles" defaultChecked={profile?.allowAdjacentRoles}/>Adjacent frontend, backend or full stack roles</label>
               </fieldset>
             </div>
           </section>
@@ -187,7 +316,10 @@ function Resume({ profile, update, hasKey, savedName, setSavedName }: { savedNam
     {editing && <ProfileEditor profile={editing === 'new' ? null : editing} close={() => setEditing(null)} saved={value => { update(value); showToast('Changes saved and queue matches updated.', 'success') }}/>}
   </div>
 }
-export function Capture({ saved, onAsyncTask }: {
+export function Capture({ saved, onAsyncTask, shared, cancel, expectedUserId }: {
+  expectedUserId?: string
+  shared?: SharedPost | null
+  cancel?: () => void
   saved: (res: { warning?: string }) => Promise<void>
   onAsyncTask?: (taskId: string) => void
 }) {
@@ -196,40 +328,53 @@ export function Capture({ saved, onAsyncTask }: {
     const text = String(data.get('text')).trim() || undefined
     const file = data.get('file') as File
     if (!url && !text && !file.size) throw Error('Add a link, caption, or video.')
-    const res = await request<{ id?: string; taskId?: string; status?: string; aiUsed?: boolean; warning?: string }>('workspace/leads', 'POST', { url, text, file: file.size ? await upload(file) : undefined })
+    const res = await request<{ id?: string; taskId?: string; status?: string; aiUsed?: boolean; warning?: string }>('workspace/leads', 'POST', { expectedUserId, url, text, file: file.size ? await upload(file) : undefined })
     if (res.taskId && res.status === 'PROCESSING') {
       onAsyncTask?.(res.taskId)
       return
     }
     await saved(res)
-  }}><p>Gemini reads a public post, pasted caption, or uploaded clip. Reels extract asynchronously in the background.</p><label>Reel or job URL<input name="url" type="url" maxLength={4096}/></label><label>Caption or job description<textarea name="text" rows={4} maxLength={100000}/></label><label>MP4 clip · up to 4 MB<input name="file" type="file" accept="video/mp4,.mp4"/></label></TaskForm>
+  }}><p>Gemini reads a public post, pasted caption, or uploaded clip. Reels extract asynchronously in the background.</p><label>Reel or job URL<input name="url" type="url" defaultValue={shared?.url} maxLength={4096}/></label><label>Caption or job description<textarea name="text" defaultValue={shared?.text} rows={4} maxLength={100000}/></label><label>MP4 clip · up to 4 MB<input name="file" type="file" accept="video/mp4,.mp4"/></label>
+    {shared && <button type="button" onClick={cancel}>Discard share</button>}
+  </TaskForm>
 }
 function Keys({ account, update }: { account: Account, update: (a: Account) => void }) {
   return <article className="panel key-panel integration-card">
     <div className="integration-body">
       <h2>Gemini API key</h2>
-      <p>Your personal key is encrypted on the server with AES-256-GCM and takes precedence over the server <code>GEMINI_API_KEY</code> fallback when set.</p>
-      <p className="integration-status"><strong>{account.geminiKeyLast4 ? 'Using personal key ending in ' + account.geminiKeyLast4 + (account.serverAi ? ' (overrides workspace key)' : '') : account.serverAi ? 'Using workspace Gemini key' : 'No key connected'}</strong></p>
+      <p>Refill encrypts your personal key and uses it in place of the workspace key.</p>
+      <p className="integration-status"><strong>{account.geminiKeyLast4 ? 'Using personal key ending in ' + account.geminiKeyLast4 : account.serverAi ? 'Using workspace Gemini key' : 'No key connected'}</strong></p>
     </div>
     <div className="integration-foot">
-      <TaskForm label={account.geminiKeyLast4 ? 'Replace key' : 'Save key'} done="Key saved." submit={async data => {
+      <TaskForm label={account.geminiKeyLast4 ? 'Replace key' : 'Save key'} done="Key saved." remove={account.geminiKeyLast4 ? {
+        label: 'Remove key',
+        run: async () => {
+          await request('workspace/key', 'DELETE')
+          update({ ...account, geminiKeyLast4: null })
+          showToast('Key removed.', 'success')
+        },
+      } : undefined} submit={async data => {
         const result = await request<Pick<Account, 'geminiKeyLast4'>>('workspace/key', 'PUT', { key: data.get('key') })
         update({ ...account, ...result })
       }}><label>API key<input name="key" type="password" required minLength={16} maxLength={1024} autoComplete="off"/></label></TaskForm>
-      {account.geminiKeyLast4 && <TaskForm label="Remove key" submit={async () => { await request('workspace/key', 'DELETE'); update({ ...account, geminiKeyLast4: null }) }}/>}
     </div>
   </article>
 }
 const tabSubtitles: Record<string, string> = {
-  queue: 'Relevant opportunities (50%+ match) ready for your morning review.',
+  queue: 'Swipe right to prepare an application, or left to skip.',
+  picked: 'Your picks, ready for applications and recruiter outreach.',
   leads: 'Curated and captured jobs matching your resume and preferences.',
   applied: 'Jobs you have marked as applied, kept for follow-ups and interview prep.',
-  social: 'Jobs captured from Telegram, Instagram Reels, LinkedIn, and manual links.',
+  review: 'These jobs need more information before we can score them. Check the listing or update your profile.',
+  social: 'All your captures and saved roles, including jobs outside your current preferences.',
   profile: 'Your parsed resume powers match scores, outreach drafts, and tailored CVs.',
-  integrations: 'Connect Telegram, your personal Gemini key, browser extension, and morning digest.',
+  extension: 'Use your saved profile on external job applications in desktop Chrome.',
+  integrations: 'Manage the mobile app, notifications, Telegram, Gemini, resumes and your morning digest.',
 }
-export function Personal({ tab }: { tab: string }) {
-  const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning' : tab === 'social' ? 'workspace/leads?view=social' : tab === 'applied' ? 'workspace/leads?view=applied' : 'workspace/leads'
+export function Personal({ tab, dark, onToggleDark, session }: { tab: string; dark: boolean; onToggleDark: () => void; session: 'unknown' | 'guest' | 'member' }) {
+  const isLeadTab = ['queue', 'leads', 'social', 'review', 'picked', 'applied'].includes(tab)
+  const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning'
+    : isLeadTab && tab !== 'leads' ? 'workspace/leads?view=' + tab : 'workspace/leads'
   const [account, setAccount] = useState<Account | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [savedName, setSavedName] = useState<string | null>(null)
@@ -239,6 +384,12 @@ export function Personal({ tab }: { tab: string }) {
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const [capture, setCapture] = useState(false)
+  const [draft, setDraft] = useState(sharedPost)
+  const shared = tab === 'social' ? draft : null
+  function closeCapture() {
+    if (shared) { discardShare(); setDraft(null) }
+    setCapture(false)
+  }
   const [extractingTask, setExtractingTask] = useState('')
   const hasKey = Boolean(account?.geminiKeyLast4 || account?.serverAi)
 
@@ -272,7 +423,7 @@ export function Personal({ tab }: { tab: string }) {
         const user = await request<Account>('auth/me')
         if (!active) return
         setAccount(user)
-        if (tab === 'profile' || tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'applied') {
+        if (tab === 'profile' || isLeadTab) {
           const [prof, leadRows, resume] = await Promise.all([
             request<Profile | null>('workspace/profile'),
             tab === 'profile' ? Promise.resolve(null) : request<Lead[]>(leadsPath),
@@ -320,23 +471,81 @@ export function Personal({ tab }: { tab: string }) {
     }
   }
   const current = tabs.find(t => t.id === tab) || tabs[0]
-  const isLeadTab = tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'applied'
-  const signOut = account ? async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { showToast(message(e), 'error') } } : undefined
-  return <main className="workspace"><WorkspaceNav tab={tab} personal onSignOut={signOut}/>
-    {(loading || refreshing || extractingTask) && <div className="top-loader" aria-hidden="true"/>}
-    <div className="workspace-title">
-      <div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1><p>{tabSubtitles[tab] || ''}</p></div>
-      {account && isLeadTab && <div className="toolbar-actions">
-        {(tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 className="spin"/> : <RefreshCw/>}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
-        <button type="button" className="primary" onClick={() => setCapture(true)}><Plus/>Add lead</button>
-      </div>}
-    </div>
-    {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin"/><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button onClick={() => setReload(n => n + 1)}>Retry</button></div> : !account ? <div className="panel key-panel"><AuthForm enter={user => { setAccount(user); setReload(n => n + 1) }}/></div> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account} update={setAccount}/><Connections/></div> : <>
-      {tab !== 'profile' && !hasKey && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> (or configure <code>GEMINI_API_KEY</code> in <code>.env</code>) to parse resumes, capture social leads, and build tailored CVs.</p>}
-      {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey} savedName={savedName} setSavedName={setSavedName}/> : <>{capture && <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture onAsyncTask={taskId => { setCapture(false); setExtractingTask(taskId); showToast('Queued Reel for background extraction…', 'info') }} saved={async res => { setLeads(await request(leadsPath)); setCapture(false); showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success') }}/></Dialog>}
-      {extractingTask && <div className="loader-banner" role="status"><Loader2 size={16} className="spin"/><span>Extracting Reel details in the background…</span></div>}
-      <LiveLeads key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null} : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill}/></>}
-    </>}
-    {account && <ApplyBotWidget hasProfile={Boolean(profile?.parsedJson)} jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))}/>}
-  </main>
+  const signOut = account ? async () => { try { await request('auth/logout', 'POST'); await clearLocalDevice(); setDraft(null); setAccount(null); location.replace('/') } catch (e) { showToast(message(e), 'error') } } : undefined
+
+  if (!loading && !error && !account) {
+    return (
+      <AuthForm
+        enter={user => { setAccount(user); setReload(n => n + 1) }}
+        dark={dark}
+        onToggleDark={onToggleDark}
+      />
+    )
+  }
+
+  return <>
+    <AppHeader
+      tab={tab}
+      personal
+      dark={dark}
+      onToggleDark={onToggleDark}
+      session={account ? 'member' : session}
+      userName={account?.name || account?.email}
+      onSignOut={signOut}
+    />
+    <main className="workspace stitch-main">
+      {(loading || refreshing || extractingTask) && <div className="top-loader" aria-hidden="true" />}
+      {account && tab === 'queue' && leads.length > 0 ? (
+        <div className="stitch-queue-toolbar">
+          <button type="button" className="btn-compact" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>
+          <button type="button" className="primary btn-compact" onClick={() => setCapture(true)}><Plus size={14} />Add lead</button>
+        </div>
+      ) : account ? (
+        <div className="stitch-page-head">
+          <div>
+            <div className="eyebrow">{account?.name || 'Personal'} workspace</div>
+            <h1>{tab === 'extension' ? 'Chrome extension' : tab === 'review' ? 'Needs review' : tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1>
+            <p className="stitch-page-sub">{tabSubtitles[tab] || ''}</p>
+          </div>
+          {tab === 'integrations' && <a className="button extension-link" href="#account/extension">Chrome extension</a>}
+          {isLeadTab && <div className="toolbar-actions">
+            {(tab === 'leads' || tab === 'queue') && <a className="button" href="#account/review">Needs review</a>}
+            {tab === 'review' && <a className="button" href="#account/profile">Check profile</a>}
+            {(tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
+            {tab === 'applied' && leads.length > 0 && <button type="button" onClick={async () => {
+              if (!window.confirm('Clear application history? Applied jobs will stay out of the queue.')) return
+              try { await request('workspace/history/clear', 'POST'); setLeads([]) } catch (e) { showToast(message(e), 'error') }
+            }}>Clear history</button>}
+            <button type="button" className="primary" onClick={() => setCapture(true)}><Plus size={15} />Add lead</button>
+          </div>}
+        </div>
+      ) : null}
+      {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin" /><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button type="button" onClick={() => setReload(n => n + 1)}>Retry</button></div> : tab === 'chat' ? <WorkspaceChat /> : tab === 'referrals' ? <ReferralHistory /> : tab === 'extension' ? <ExtensionSetup /> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account!} update={setAccount} /><Connections /></div> : <>
+        {tab !== 'profile' && !hasKey && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> (or configure <code>GEMINI_API_KEY</code> in <code>.env</code>) to parse resumes, capture social leads, and build tailored CVs.</p>}
+        {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey} savedName={savedName} setSavedName={setSavedName} /> : <>{(capture || shared) &&
+          <Dialog title={shared ? 'Review shared post' : 'Add Reel or Job URL'} close={closeCapture}
+            subtitle={shared ? 'Save to Social leads for ' + account?.email : undefined}>
+            <Capture shared={shared} expectedUserId={account?.id} cancel={closeCapture} onAsyncTask={taskId => {
+              closeCapture()
+              setExtractingTask(taskId)
+              showToast('Queued Reel for background extraction…', 'info')
+            }} saved={async res => {
+              closeCapture()
+              showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success')
+              setLeads(await request(leadsPath))
+            }}/>
+          </Dialog>}
+        {extractingTask && <div className="loader-banner" role="status"><Loader2 size={16} className="spin" /><span>Extracting Reel details in the background…</span></div>}
+        <motion.div
+          key={tab}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <LiveLeads review={tab === 'review'} picked={tab === 'picked'} key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id, status) => setLeads(old => old.map(l => l.jobLead.id === id ? { ...l, status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null } : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill} />
+        </motion.div></>}
+      </>}
+      {account && <ApplyBotWidget jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))} />}
+    </main>
+  </>
 }

@@ -1,7 +1,12 @@
 import { JobFacts, MatchDetails, normalizeSkillKey } from './JobFacts'
 import { PublicJobs } from './LiveLeads'
 import { useEffect, useMemo, useState } from 'react'
-import { Aperture, Check, CheckCheck, CircleCheck, Clipboard, Clock3, ExternalLink, FileText, Inbox, Instagram, Layers3, Mail, MapPin, Moon, PanelTop, Send, SlidersHorizontal, Sun, Sunrise } from 'lucide-react'
+import { Analytics } from '@vercel/analytics/react'
+import { SpeedInsights } from '@vercel/speed-insights/react'
+import { MotionConfig } from 'motion/react'
+import { Aperture, Check, CheckCheck, CircleCheck, Clipboard, Clock3, ExternalLink, FileText, Inbox, Mail, MapPin, PanelTop, Send, Sunrise } from 'lucide-react'
+import { LandingPage } from './LandingPage'
+import { SwipeCard } from './SwipeCard'
 import { drafts, jobs as baseDemoJobs, profile, readEntries, statusOf, type Job, type Status } from './demo'
 import { rank } from '../../api/src/lib/matching'
 import { applyRouteSeo } from './lib/seo'
@@ -10,13 +15,18 @@ import { Personal } from './Personal'
 import { Dialog } from './Dialog'
 import { ReferralFinderPanel } from './ReferralFinderPanel'
 
-import { WorkspaceNav, tabs } from './WorkspaceNav'
+import { AppHeader, tabs } from './WorkspaceNav'
 import { ApiError, request } from './lib/api'
 import { ToastHost, showToast } from './Toast'
 
+// Shared links and query strings can contain private data. Report only known app routes.
+function sanitizeMetric<T extends { url: string }>(event: T): T {
+  return { ...event, url: event.url.split(/[?#]/, 1)[0] }
+}
+
 function route() {
   const id = location.hash.slice(1)
-  if (id === 'discover' || id === 'account/social') return id
+  if (id === 'discover' || id === 'account/chat' || id === 'account/referrals' || id === 'account/picked' || id === 'account/social' || id === 'account/review' || id === 'account/extension') return id
   if (id.startsWith('account/') && tabs.some(tab => 'account/' + tab.id === id)) return id
   return tabs.some(tab => tab.id === id) ? id : ''
 }
@@ -26,28 +36,10 @@ function stored(key: string, fallback: string) {
 function save(key: string, value: string) {
   try { localStorage.setItem('refill.demo.' + key, value) } catch { /* Continue in memory. */ }
 }
-function Brand() {
-  return <a className="brand" href="#" aria-label="Refill home"><span className="brandmark"><Layers3 size={21}/></span>Refill</a>
-}
 function Company({ job }: { job: Job }) {
   return <span aria-hidden="true" className={'company c-' + job.id}>{job.company.slice(0, 1)}</span>
 }
 type Session = 'unknown' | 'guest' | 'member'
-function Landing({ session }: { session: Session }) {
-  return <main className="landing">
-    <section className="hero"><div className="pitch"><div className="eyebrow"><Sunrise size={17}/> Morning application workspace</div>
-      <h1>Save the lead.<br/><em>Make your move.</em></h1>
-      <p>Turn saved hiring Reels and ATS boards into a 60-second morning application queue, with a tailored draft for every role.</p>
-      <div className="actions"><a className="button primary" href="#queue"><PanelTop/>Try Interactive Demo</a><a className="button" href="#account/queue">{session === 'member' ? 'Open dashboard' : session === 'guest' ? 'Sign In / Create Account' : 'Open workspace'}</a></div><small>No sign-up or API key needed for the demo.</small></div>
-      <div className="poster"><div className="poster-top"><Sunrise/> Morning edition <span>09:00 IST</span></div><div className="sun-art" aria-hidden="true"><div/></div><div className="sheet"><div className="spread"><h2>Morning queue</h2><span className="badge">6 leads</span></div>{baseDemoJobs.slice(0, 3).map(job => <div className="preview-row" key={job.id}><Company job={job}/><div><strong>{job.role}</strong><small>{job.company} · {job.source}</small></div><b>{job.score}%</b></div>)}</div><div className="poster-foot">Sample workspace <span>Refill / Daily</span></div></div>
-    </section>
-    <section className="pipeline" aria-label="How Refill works">{[
-      { icon: Instagram, title: 'Capture a hiring post', text: 'Keep the role, company and apply link from a saved Reel together.' },
-      { icon: SlidersHorizontal, title: 'Review your matches', text: 'See how each opportunity fits your skills and work preferences.' },
-      { icon: Send, title: 'Send your next application', text: 'Review a personal pitch, copy a referral or open the company portal.' },
-    ].map(({ icon: Icon, title, text }) => <article key={title}><Icon/><h3>{title}</h3><p>{text}</p></article>)}</section>
-  </main>
-}
 function JobDetail({ job, status, change, notify, candidateSkills, onAddSkill }: {
   job: Job
   status: Status
@@ -61,9 +53,9 @@ function JobDetail({ job, status, change, notify, candidateSkills, onAddSkill }:
   async function copy(value: string) {
     try { await navigator.clipboard.writeText(value); notify('Draft copied.') } catch { notify('Select the draft text and copy it manually.'); if (value === draft.referral) setKind('referral') }
   }
-  return <article className="detail panel"><div className="spread"><span className="eyebrow">{job.source}</span><span className="badge"><CircleCheck/> Verified open · sample</span></div>
+  return <article className="detail"><div className="spread"><span className="stitch-cat-pill">{job.source}</span><span className="stitch-verified-pill"><CircleCheck size={13}/> Verified open · sample</span></div>
     <div className="role-head"><Company job={job}/><div><h2>{job.role}</h2><span>{job.company}</span></div></div>
-    <div className="chips"><span><MapPin/>{job.location}</span><span>{job.mode}</span><span>{job.level}</span></div>
+    <div className="chips"><span><MapPin size={14}/>{job.location}</span><span>{job.mode}</span><span>{job.level}</span></div>
     <JobFacts skills={job.skills} candidateSkills={candidateSkills} onAddSkill={onAddSkill} matchReason={job.matchReason} experienceText={job.level + ' · ' + (job.id === 'razorpay' ? '2+ years' : job.level === 'Associate' ? '1–3 years' : '2–5 years')}
       summary={job.excerpt || job.company + ' is hiring a ' + job.role + ' in ' + job.location + ' for work involving ' + job.skills.join(', ') + '.'}/>
     <MatchDetails score={job.score} reason={job.matchReason}/>
@@ -73,7 +65,7 @@ function JobDetail({ job, status, change, notify, candidateSkills, onAddSkill }:
     <div className="draft">{kind === 'email' ? <><strong>{draft.subject}</strong><p>{draft.body}</p></> : <p>{draft.referral}</p>}</div>
     <div className="actions compact">{kind === 'email' && <><a href={draft.gmail} target="_blank" rel="noreferrer" className="button"><Mail/>Open in Gmail</a><button onClick={() => copy(draft.subject + '\n\n' + draft.body)}><Clipboard/>Copy email</button></>}<button onClick={() => copy(draft.referral)}><Clipboard/>Copy Referral DM</button></div>
     <ReferralFinderPanel company={job.company} role={job.role} location={job.location} personal={false} autoLoad onCopy={copy}/>
-    <div className="decision"><a className="button" href={job.portal} target="_blank" rel="noreferrer"><ExternalLink/>Apply on Portal</a>{status === 'Queued' ? <><button className="primary" onClick={() => change('Applied')}><Check/>Mark Applied</button><button onClick={() => change('Skipped')}>Skip</button><button onClick={() => change('Snoozed')}><Clock3/>Snooze 24h</button></> : <button onClick={() => change('Queued')}>Return to queue</button>}</div>
+    <div className="decision"><a className="button" href={job.portal} target="_blank" rel="noreferrer"><ExternalLink/>Apply on Portal</a>{status === 'Queued' || status === 'Picked' ? <><button className="primary" onClick={() => change('Applied')}><Check/>Mark Applied</button><button onClick={() => change('Skipped')}>Skip</button><button onClick={() => change('Snoozed')}><Clock3/>Snooze 24h</button></> : <button onClick={() => change('Queued')}>Return to queue</button>}</div>
     <small>Demo portal links open company career pages.</small>
   </article>
 }
@@ -86,10 +78,10 @@ function Integrations() {
   return <div className="integration-grid">{[
     { icon: Send, title: 'Telegram', desc: 'Forward a hiring Reel or post to capture it. Two sample Reels are ready to review.', action: 'View parsed Reels', href: '#leads' },
     { icon: Aperture, title: 'Gemini API key', desc: 'Personal workspaces encrypt your key on the server with AES-256-GCM. Guest drafts use sample data.', action: 'View sample drafts', href: '#queue' },
-    { icon: PanelTop, title: 'Browser extension', desc: 'Review the sample candidate profile used for Greenhouse, Lever and Ashby autofill.', action: 'View profile', href: '#profile' },
+    { icon: PanelTop, title: 'Application profile', desc: 'Review the candidate details used to prepare applications.', action: 'View profile', href: '#profile' },
   ].map(({ icon: Icon, title, desc, action, href }) => <article className="panel" key={title}><Icon/><h2>{title}</h2><p>{desc}</p><a href={href} className="textlink" onClick={() => { if (title === 'Telegram') window.dispatchEvent(new Event('show-reels')) }}>{action}</a></article>)}<article className="panel"><Sunrise/><h2>Morning digest</h2><p>Preview your daily digest preferences in this browser.</p><label><input type="checkbox" checked={enabled} onChange={e => { setEnabled(e.target.checked); save('digest', e.target.checked ? 'on' : 'off') }}/> Enable demo digest</label><label>Delivery time (IST) <input type="time" required value={time} disabled={!enabled} onChange={e => { if (e.target.value) { setTime(e.target.value); save('time', e.target.value) } }}/></label></article></div>
 }
-const filterOptions = { Status: ['Queued', 'Applied', 'Skipped', 'Snoozed'], Source: [...new Set(baseDemoJobs.map(j => j.source))], 'Work mode': ['Remote', 'Hybrid', 'On-site'], Experience: ['Mid-level', 'Associate'] }
+const filterOptions = { Status: ['Queued', 'Picked', 'Applied', 'Skipped', 'Snoozed'], Source: [...new Set(baseDemoJobs.map(j => j.source))], 'Work mode': ['Remote', 'Hybrid', 'On-site'], Experience: ['Mid-level', 'Associate'] }
 const defaults = { Status: '', Source: '', 'Work mode': '', Experience: '' }
 
 export function App() {
@@ -137,18 +129,27 @@ export function App() {
     const navigate = () => { setTab(route()); setModal(null); window.scrollTo(0, 0) }
     const reels = () => setFilters({ ...defaults, Source: 'Instagram Reel' })
     window.addEventListener('hashchange', navigate); window.addEventListener('show-reels', reels)
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => { window.removeEventListener('hashchange', navigate); window.removeEventListener('show-reels', reels); clearInterval(timer) }
+    return () => { window.removeEventListener('hashchange', navigate); window.removeEventListener('show-reels', reels) }
   }, [])
+  useEffect(() => {
+    if (!tabs.some(item => item.id === tab)) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [tab])
   useEffect(() => { applyRouteSeo(tab) }, [tab])
-  useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; save('theme', dark ? 'dark' : 'light') }, [dark])
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    document.documentElement.classList.toggle('dark', dark)
+    save('theme', dark ? 'dark' : 'light')
+  }, [dark])
   useEffect(() => { save('queue.v1', JSON.stringify(entries)) }, [entries])
   const status = (job: Job) => statusOf(entries, job.id, now)
   const queued = jobs.filter(j => status(j) === 'Queued')
   const applied = jobs.filter(j => status(j) === 'Applied')
   const listed = tab === 'leads'
     ? jobs.filter(j => (!filters.Status || status(j) === filters.Status) && (!filters.Source || j.source === filters.Source) && (!filters['Work mode'] || j.mode === filters['Work mode']) && (!filters.Experience || j.level === filters.Experience))
-    : tab === 'applied'
+    : tab === 'picked' ? jobs.filter(j => status(j) === 'Picked') : tab === 'applied'
       ? applied
       : queued
   const current = listed.find(j => j.id === detailId) ?? null
@@ -157,44 +158,135 @@ export function App() {
     setEntries(prev => ({ ...prev, [current.id]: next === 'Snoozed' ? { status: next, until: Date.now() + 86400000 } : { status: next } }))
     showToast(current.role + ' · ' + next, 'success')
   }
-  return <><header><div className="bar"><Brand/><div className="actions">{tab && tab !== 'discover' && !tab.startsWith('account/') && <span className="badge guest">Guest demo</span>}<button className="icon" aria-label={dark ? 'Use light theme' : 'Use dark theme'} onClick={() => setDark(!dark)}>{dark ? <Sun/> : <Moon/>}</button>{!tab && <><a className="textlink" href="#discover">Open roles</a><a className="button" href="#account/queue">{session === 'member' ? 'Dashboard' : session === 'guest' ? 'Sign in' : 'Workspace'}</a></>}</div></div></header>
-    {!tab ? <Landing session={session}/> : tab === 'discover' ? <PublicJobs personal={session !== 'guest'}/> : tab.startsWith('account/') ? <Personal tab={tab.slice(8)}/> : <main className="workspace"><WorkspaceNav tab={tab} personal={false}/>
-    <div className="workspace-title"><div><div className="eyebrow"><Sunrise size={16}/> Sample workspace</div><h1>{{ queue: 'Morning queue', leads: 'Saved leads', applied: 'Applied jobs', profile: 'Profile & Resume', integrations: 'Integrations' }[tab]}</h1><p>{{ queue: queued.length + ' opportunities ready to review, ranked by fit.', leads: 'Explore your captured posts and curated board listings.', applied: 'Review roles you have marked as applied in the interactive demo.', profile: 'The candidate behind your matches and outreach drafts.', integrations: 'Explore capture tools and set your demo digest preferences.' }[tab]}</p></div>{tab === 'queue' && <button onClick={() => setModal('reset')}>Reset demo queue</button>}</div>
-    {tab === 'profile' ? <Profile skills={demoSkills}/> : tab === 'integrations' ? <Integrations/> : <>{tab === 'leads' && <div className="filters">{(Object.keys(defaults) as (keyof typeof defaults)[]).map(key => <label key={key}>{key}<select value={filters[key]} onChange={e => setFilters({ ...filters, [key]: e.target.value })}><option value="">All</option>{filterOptions[key].map(op => <option key={op}>{op}</option>)}</select></label>)}</div>}
-    {listed.length > 0 ? <div className="personal-leads">{listed.map(j => {
-      const s = status(j)
-      return <article key={j.id} className="panel lead-card">
-        <div className="lead-card-head">
-          <Company job={j}/>
-          <div className="lead-card-title">
-            <h3>{j.role}</h3>
-            <p className="lead-company">{j.company} · {j.location}</p>
+  const showOuterHeader = !tab || tab === 'discover' || !tab.startsWith('account/')
+  const metricPath = '/' + tab
+  return <MotionConfig reducedMotion="user">
+    <Analytics route={metricPath} path={metricPath} beforeSend={sanitizeMetric} />
+    <SpeedInsights route={metricPath} beforeSend={sanitizeMetric} />
+    {showOuterHeader && (
+      <AppHeader
+        tab={tab}
+        personal={tab === 'discover' ? session === 'member' : false}
+        dark={dark}
+        onToggleDark={() => setDark(!dark)}
+        session={session}
+      />
+    )}
+    {!tab ? <LandingPage session={session} /> : tab === 'discover' ? <PublicJobs personal={session !== 'guest'} /> : tab.startsWith('account/') ? <Personal tab={tab.slice(8)} dark={dark} onToggleDark={() => setDark(!dark)} session={session} /> : <main className="workspace stitch-main">
+      {tab === 'queue' && listed.length > 0 ? (
+        <div className="stitch-queue-toolbar">
+          <span className="stitch-tag-muted">Interactive guest demo</span>
+          <button type="button" className="btn-compact" onClick={() => setModal('reset')}>Reset demo queue</button>
+        </div>
+      ) : (
+        <div className="stitch-page-head">
+          <div>
+            <div className="eyebrow"><Sunrise size={15} /> Sample workspace</div>
+            <h1>{{ picked: 'Picked by you', queue: 'Morning queue', leads: 'Saved leads', applied: 'Applied jobs', profile: 'Profile & Resume', integrations: 'Integrations' }[tab]}</h1>
+            <p className="stitch-page-sub">{{ picked: 'Jobs you chose to apply for.', queue: queued.length + ' opportunities ready to review, ranked by fit.', leads: 'Explore your captured posts and curated board listings.', applied: 'Review roles you have marked as applied in the interactive demo.', profile: 'The candidate behind your matches and outreach drafts.', integrations: 'Explore capture tools and set your demo digest preferences.' }[tab]}</p>
           </div>
-          <div className="lead-card-score">
-            <span className="badge badge-score">{j.score}%</span>
-            <span className="lead-state">{s}</span>
+          {tab === 'queue' && <button type="button" onClick={() => setModal('reset')}>Reset demo queue</button>}
+        </div>
+      )}
+      {tab === 'profile' ? <Profile skills={demoSkills} /> : tab === 'integrations' ? <Integrations /> : <>
+        {tab === 'leads' && <div className="stitch-filter-bar"><div className="filters">{(Object.keys(defaults) as (keyof typeof defaults)[]).map(key => <label key={key}>{key}<select value={filters[key]} onChange={e => setFilters({ ...filters, [key]: e.target.value })}><option value="">All</option>{filterOptions[key].map(op => <option key={op}>{op}</option>)}</select></label>)}</div></div>}
+        {listed.length > 0 && tab === 'queue' ? (
+          <div className="stitch-queue-shell">
+            <div className="stitch-queue-head">
+              <h1>Morning queue</h1>
+              <span className="stitch-count-pill">{listed.length} {listed.length === 1 ? 'role' : 'roles'} to review</span>
+            </div>
+            <div className="stitch-deck-stage">
+              {listed.length > 2 && <div className="stitch-stack-layer layer-2" aria-hidden="true" />}
+              {listed.length > 1 && <div className="stitch-stack-layer layer-1" aria-hidden="true" />}
+              <div className="swipe-deck">
+                {listed.slice(0, 2).map((j, index) => (
+                  <SwipeCard
+                    key={j.id}
+                    active
+                    behind={index > 0}
+                    remaining={listed.length}
+                    onDetails={() => setDetailId(j.id)}
+                    onDecision={async (pick, exit) => { await exit; setEntries(prev => ({ ...prev, [j.id]: { status: pick ? 'Picked' : 'Skipped' } })) }}
+                  >
+                    <div className="stitch-lead-head">
+                      <Company job={j} />
+                      <div className="stitch-lead-title">
+                        <h3>{j.role}</h3>
+                        <p className="lead-company">{j.company} · {j.location}</p>
+                      </div>
+                      <div className="stitch-score-col">
+                        <span className="stitch-match-pill">{j.score}% Match</span>
+                      </div>
+                    </div>
+                    <p className="lead-meta-line">{j.source} · {j.mode} · {j.level}</p>
+                    <ul className="skill-list compact-skills">
+                      {j.skills.slice(0, 4).map((sk, n) => <li key={n}>{sk}</li>)}
+                      {j.skills.length > 4 && <li className="skill-more">+{j.skills.length - 4}</li>}
+                    </ul>
+                    <div className="stitch-queue-snapshot">
+                      <p className="lead-summary">{j.excerpt || `${j.company} is hiring a ${j.role} in ${j.location}.`}</p>
+                    </div>
+                  </SwipeCard>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : listed.length > 0 ? (
+          <div className="stitch-leads-grid">
+            {listed.map((j) => {
+              const s = status(j)
+              return <SwipeCard key={j.id} active={false} onDecision={async (pick, exit) => { await exit; setEntries(prev => ({ ...prev, [j.id]: { status: pick ? 'Picked' : 'Skipped' } })) }}>
+                <div className="stitch-lead-head">
+                  <Company job={j} />
+                  <div className="stitch-lead-title">
+                    <h3>{j.role}</h3>
+                    <p className="lead-company">{j.company} · {j.location}</p>
+                  </div>
+                  <div className="stitch-score-col">
+                    <span className="stitch-match-pill">{j.score}% Match</span>
+                    <span className="lead-state">{s}</span>
+                  </div>
+                </div>
+                <p className="lead-meta-line">{j.source} · {j.mode} · {j.level}</p>
+                <ul className="skill-list compact-skills">
+                  {j.skills.slice(0, 4).map((sk, n) => <li key={n}>{sk}</li>)}
+                  {j.skills.length > 4 && <li className="skill-more">+{j.skills.length - 4}</li>}
+                </ul>
+                <p className="lead-summary">{j.excerpt || `${j.company} is hiring a ${j.role} in ${j.location}.`}</p>
+                <div className="stitch-card-footer">
+                  <div className="stitch-card-footer-left">
+                    <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
+                    <a className="button btn-compact" href={j.portal} target="_blank" rel="noreferrer"><ExternalLink size={14} />Apply</a>
+                  </div>
+                  {s === 'Queued' || s === 'Picked'
+                    ? <button type="button" className="primary btn-compact" onClick={() => { setEntries(prev => ({ ...prev, [j.id]: { status: 'Applied' } })); showToast(j.role + ' · Applied', 'success') }}><Check size={14} />Mark applied</button>
+                    : <button type="button" className="btn-compact" onClick={() => { setEntries(prev => ({ ...prev, [j.id]: { status: 'Queued' } })); showToast(j.role + ' · Queued', 'success') }}>Requeue</button>}
+                </div>
+              </SwipeCard>
+            })}
+          </div>
+        ) : <div className="panel empty"><Inbox /><h2>{tab === 'leads' ? 'No matching leads' : tab === 'applied' ? 'No applied jobs yet' : 'Your queue is clear'}</h2>{tab === 'leads' ? <button onClick={() => setFilters(defaults)}>Clear filters</button> : <a href="#queue" className="button" onClick={() => setFilters(defaults)}>{tab === 'applied' ? 'Review morning queue' : 'Review saved leads'}</a>}</div>}
+      </>}
+    </main>}
+    {current && <Dialog title={current.role} subtitle={current.company + ' · ' + current.location} close={() => setDetailId('')}><div className="lead-detail-modal"><JobDetail key={current.id} job={current} status={status(current)} change={change} candidateSkills={demoSkills} onAddSkill={addDemoSkill} notify={msg => showToast(msg, 'info')} /></div></Dialog>}
+    {(!tab || !tab.startsWith('account/') || session === 'member') && (
+      <footer className="stitch-footer">
+        <div className="stitch-footer-inner">
+          <div className="stitch-footer-left">
+            <span className="stitch-footer-brand">Refill</span>
+            <span className="stitch-footer-dot">·</span>
+            <span>Calm job outreach workspace</span>
+          </div>
+          <div className="footer-links">
+            <a href="#discover">Browse open roles</a>
+            <a href="/privacy.html">Privacy policy</a>
+            <span className="stitch-footer-sources">Instagram Reels · Telegram · Curated Boards</span>
           </div>
         </div>
-        <p className="lead-meta-line">{j.source} · {j.mode} · {j.level}</p>
-        <ul className="skill-list compact-skills">
-          {j.skills.slice(0, 3).map((sk, n) => <li key={n}>{sk}</li>)}
-          {j.skills.length > 3 && <li className="skill-more">+{j.skills.length - 3}</li>}
-        </ul>
-        <p className="lead-summary">{j.excerpt || `${j.company} is hiring a ${j.role} in ${j.location}.`}</p>
-        <div className="lead-card-actions">
-          <div className="lead-card-group">
-            <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
-            <a className="button btn-compact" href={j.portal} target="_blank" rel="noreferrer"><ExternalLink/>Apply</a>
-          </div>
-          {s === 'Queued'
-            ? <button type="button" className="primary btn-compact" onClick={() => { setEntries(prev => ({ ...prev, [j.id]: { status: 'Applied' } })); showToast(j.role + ' · Applied', 'success') }}><Check/>Mark applied</button>
-            : <button type="button" className="btn-compact" onClick={() => { setEntries(prev => ({ ...prev, [j.id]: { status: 'Queued' } })); showToast(j.role + ' · Queued', 'success') }}>Requeue</button>}
-        </div>
-      </article>
-    })}</div> : <div className="panel empty"><Inbox/><h2>{tab === 'leads' ? 'No matching leads' : tab === 'applied' ? 'No applied jobs yet' : 'Your queue is clear'}</h2>{tab === 'leads' ? <button onClick={() => setFilters(defaults)}>Clear filters</button> : <a href="#queue" className="button" onClick={() => setFilters(defaults)}>{tab === 'applied' ? 'Review morning queue' : 'Review saved leads'}</a>}</div>}</>}</main>}
-    {current && <Dialog title={current.role + ' · ' + current.company} close={() => setDetailId('')}><div className="lead-detail-modal"><JobDetail key={current.id} job={current} status={status(current)} change={change} candidateSkills={demoSkills} onAddSkill={addDemoSkill} notify={msg => showToast(msg, 'info')}/></div></Dialog>}
-    <footer><Brand/><a className="textlink" href="#discover">Browse open roles</a><span>Social-to-application workspace</span></footer>
-    <ToastHost/>
-    {modal === 'reset' && <Dialog title="Reset the demo queue?" close={() => setModal(null)}><p>Return all six sample leads to the morning queue and clear their application statuses.</p><div className="actions"><button onClick={() => setModal(null)}>Cancel</button><button className="primary" onClick={() => { setEntries({}); setDetailId(''); setModal(null); showToast('Sample queue restored.', 'success') }}>Restore sample queue</button></div></Dialog>}
-  </>
+      </footer>
+    )}
+    <ToastHost />
+    {modal === 'reset' && <Dialog title="Reset the demo queue?" close={() => setModal(null)}><p>Return all six sample leads to the morning queue and clear their application statuses.</p><div className="stitch-modal-footer"><button type="button" onClick={() => setModal(null)}>Cancel</button><button type="button" className="primary" onClick={() => { setEntries({}); setDetailId(''); setModal(null); showToast('Sample queue restored.', 'success') }}>Restore sample queue</button></div></Dialog>}
+  </MotionConfig>
 }

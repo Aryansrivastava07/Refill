@@ -1,6 +1,9 @@
 (() => {
-  const normalize = s => (s || '').toLowerCase().replace(/_systemfield_/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  if (globalThis.refillAssistantLoaded) return;
+  globalThis.refillAssistantLoaded = true;
+  const normalize = s => (s || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/_systemfield_/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const keys = {
+    'mobile': 'phone', 'mobile number': 'phone', 'contact number': 'phone', 'phone mobile': 'phone',
     'name': 'fullName', 'full name': 'fullName', 'legal name': 'fullName', 'name first': 'first', 'first name': 'first', 'given name': 'first',
     'name last': 'last', 'last name': 'last', 'family name': 'last', 'surname': 'last', 'email': 'email', 'email address': 'email',
     'phone': 'phone', 'tel': 'phone', 'phone number': 'phone', 'mobile phone': 'phone', 'location': 'location', 'current location': 'location',
@@ -24,16 +27,18 @@
     let count = 0;
     for (const input of document.querySelectorAll('input')) {
       if (
-        !['text', 'email', 'tel', 'url', 'search'].includes(input.type) ||
+        !['text', 'email', 'tel', 'url'].includes(input.type) ||
         input.value ||
-        input.disabled ||
+        input.matches(':disabled') || input.closest('form:has(input[type="password"])') ||
+        /^(?:username|one-time-code|cc-.*)$/i.test(input.autocomplete) ||
         input.readOnly ||
         !input.getClientRects().length ||
         getComputedStyle(input).visibility !== 'visible' ||
         input.closest('[hidden],[inert],[aria-hidden="true"]')
       ) continue;
       const hints = [input.autocomplete, input.getAttribute('aria-label'), ...[...input.labels || []].map(l => l.textContent), input.name, input.id, input.placeholder];
-      const key = hints.map(h => keys[normalize(h)]).find(Boolean);
+      if (hints.some(h => /\b(?:reference|referrer|emergency|recruiter|manager|supervisor|parent|guardian|employer)\b/.test(normalize(h)))) continue;
+      const key = hints.map(h => keys[normalize(h).replace(/ required$/, '')]).find(Boolean);
       if (!key || typeof values[key] !== 'string' || !values[key]) continue;
       setNativeValue(input, values[key]);
       count++;
@@ -76,10 +81,10 @@
       if (/^(search|filter|keyword|location search)$/i.test(norm)) continue;
 
       const options = el.tagName === 'SELECT'
-        ? [...el.options].map(o => o.textContent.trim()).filter(Boolean).slice(0, 40)
+        ? [...el.options].map(o => o.textContent.trim().slice(0, 200)).filter(Boolean).slice(0, 40)
         : undefined;
       const fieldType = el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ? 'select' : el.type === 'number' ? 'number' : 'text';
-      const maxLength = typeof el.maxLength === 'number' && el.maxLength > 0 && el.maxLength < 20000 ? el.maxLength : null;
+      const maxLength = typeof el.maxLength === 'number' && el.maxLength >= 10 && el.maxLength <= 10000 ? el.maxLength : null;
       fields.push({ el, question, fieldType, options, maxLength });
       if (fields.length >= 25) break;
     }
@@ -113,7 +118,7 @@
     host = document.createElement('div');
     host.id = 'refill-floating-bot-root';
     document.documentElement.appendChild(host);
-    const root = host.attachShadow({ mode: 'open' });
+    const root = host.attachShadow({ mode: 'closed' });
     shadowRootRef = root;
 
     const style = document.createElement('style');
@@ -123,7 +128,7 @@
       .launcher { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; border: 1px solid #1b3b2b; background: #254d39; color: #f8faf6; font-weight: 650; font-size: 13px; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,0.25); }
       .launcher:hover { filter: brightness(1.1); }
       .panel { width: min(370px, calc(100vw - 24px)); max-height: 78vh; display: flex; flex-direction: column; background: #142019; color: #ecf2ea; border: 1px solid #3c5443; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,0.38); overflow: hidden; }
-      .panel[hidden], .launcher[hidden] { display: none; }
+      [hidden] { display: none !important; }
       .head { display: flex; align-items: center; justify-content: space-between; padding: 11px 14px; background: #1c2b22; border-bottom: 1px solid #34483a; }
       .head strong { font-size: 13px; letter-spacing: 0.01em; color: #def3ca; }
       .head-actions { display: flex; gap: 6px; }
@@ -145,14 +150,13 @@
       .note { font-size: 11.5px; color: #f6b896; margin: 0; }
     `;
 
-    root.innerHTML = '';
     root.appendChild(style);
     const wrap = document.createElement('div');
     wrap.innerHTML = `
       <button id="rf-launcher" class="launcher" type="button" ${startOpen ? 'hidden' : ''}>Refill Apply Bot</button>
       <section id="rf-panel" class="panel" ${startOpen ? '' : 'hidden'} aria-label="Refill Application Assistant">
         <div class="head">
-          <strong>Refill Apply Bot · Dual Model</strong>
+          <strong>Refill · Application assistant</strong>
           <div class="head-actions">
             <button id="rf-scan" class="icon-btn" type="button">Scan</button>
             <button id="rf-close" class="icon-btn" type="button">Minimize</button>
@@ -210,7 +214,8 @@
     };
     root.getElementById('rf-scan').onclick = () => refreshScannedList();
 
-    root.getElementById('rf-draft').onclick = () => {
+    root.getElementById('rf-draft').onclick = event => {
+      if (!event.isTrusted) return;
       const question = qInput.value.trim();
       if (question.length < 2) {
         statusEl.textContent = 'Enter or select a form question first.';
@@ -219,7 +224,7 @@
       const selectedField = activeFieldIndex >= 0 ? scannedFields[activeFieldIndex] : null;
       const draftBtn = root.getElementById('rf-draft');
       draftBtn.disabled = true;
-      statusEl.textContent = 'Drafting from your resume (Gemini -> lightweight fallback)…';
+      statusEl.textContent = 'Drafting from your resume…';
       chrome.runtime.sendMessage({
         type: 'REFILL_ASK_BOT',
         payload: {
@@ -227,7 +232,7 @@
           fieldType: selectedField ? selectedField.fieldType : 'textarea',
           options: selectedField?.options,
           maxLength: selectedField?.maxLength ?? undefined,
-          pageUrl: location.href,
+          pageUrl: location.origin + location.pathname,
           tone: root.getElementById('rf-tone').value,
           jobContext: extractPageJobContext(),
         },
@@ -238,6 +243,7 @@
           return;
         }
         const d = reply.data;
+        draftedField = selectedField;
         resBox.hidden = false;
         resBox.style.display = 'grid';
         aInput.value = d.answer || '';
@@ -255,17 +261,23 @@
       });
     };
 
+    let draftedField = null;
     insertBtn.onclick = () => {
       const target = activeFieldIndex >= 0 ? scannedFields[activeFieldIndex] : null;
-      if (!target || !isVisibleElement(target.el)) {
-        statusEl.textContent = 'Target field is no longer active; copy the answer manually.';
+      if (!target || target !== draftedField || !isVisibleElement(target.el) || !aInput.value.trim()) {
+        statusEl.textContent = 'Select the original field and review the answer again.';
         return;
       }
+      if (target.el.value && !window.confirm('Replace the current answer in this field?')) return;
       if (target.fieldType === 'select') {
         const wanted = aInput.value.trim().toLowerCase();
-        const opt = [...target.el.options].find(o => o.textContent.trim().toLowerCase() === wanted || o.textContent.trim().toLowerCase().includes(wanted));
-        if (opt) setNativeValue(target.el, opt.value);
+        const opt = [...target.el.options].find(o => !o.disabled && o.textContent.trim().toLowerCase() === wanted);
+        if (!opt) { statusEl.textContent = 'Choose the matching option on the form.'; return; }
+        setNativeValue(target.el, opt.value);
       } else {
+        if (target.fieldType === 'number' && !Number.isFinite(Number(aInput.value))) {
+          statusEl.textContent = 'Enter a number before inserting.'; return;
+        }
         setNativeValue(target.el, aInput.value);
       }
       target.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -278,6 +290,7 @@
         .catch(() => { statusEl.textContent = 'Select and copy the answer text manually.'; });
     };
 
+    if (startOpen) refreshScannedList();
     return root;
   }
 
@@ -287,7 +300,9 @@
     const listEl = shadowRootRef.getElementById('rf-fields');
     const qInput = shadowRootRef.getElementById('rf-question');
     const statusEl = shadowRootRef.getElementById('rf-status');
-    listEl.innerHTML = '';
+    listEl.replaceChildren();
+    activeFieldIndex = -1;
+    shadowRootRef.getElementById('rf-result').hidden = true;
     if (!scannedFields.length) {
       statusEl.textContent = 'No open screening fields auto-detected on this view. Paste any question below.';
       return;
@@ -298,6 +313,7 @@
       btn.className = 'field-chip' + (idx === activeFieldIndex ? ' selected' : '');
       btn.textContent = f.question;
       btn.onclick = () => {
+        shadowRootRef.getElementById('rf-result').hidden = true;
         activeFieldIndex = idx;
         qInput.value = f.question;
         for (const child of listEl.children) child.classList.remove('selected');
@@ -320,7 +336,4 @@
     }
   });
 
-  chrome.storage.local.get('connection').then(({ connection }) => {
-    if (connection) ensureFloatingWidget(false);
-  }).catch(() => {});
 })();

@@ -46,7 +46,7 @@ export function drafts(job: Job) {
   return { subject, body, referral, gmail: 'https://mail.google.com/mail/?' + query.toString() }
 }
 
-export type Status = 'Queued' | 'Applied' | 'Skipped' | 'Snoozed'
+export type Status = 'Queued' | 'Picked' | 'Applied' | 'Skipped' | 'Snoozed'
 type Entry = { status: Status, until?: number }
 export type Entries = Record<string, Entry>
 export function readEntries(): Entries {
@@ -54,7 +54,7 @@ export function readEntries(): Entries {
     const saved = JSON.parse(localStorage.getItem('refill.demo.queue.v1') || localStorage.getItem('referfill.demo.queue.v1') || localStorage.getItem('clipqueue.demo.queue.v1') || '{}')
     return Object.fromEntries(jobs.flatMap(({ id }) => {
       const entry = saved?.[id]
-      if (!entry || !['Queued', 'Applied', 'Skipped', 'Snoozed'].includes(entry.status)) return []
+      if (!entry || !['Queued', 'Picked', 'Applied', 'Skipped', 'Snoozed'].includes(entry.status)) return []
       if (entry.status === 'Snoozed' && !Number.isFinite(entry.until)) return []
       return [[id, entry]]
     }))

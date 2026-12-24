@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { eligibleQueueItems, minimumMatch, morningSelection } from '../dist/lib/morningQueue.js';
+import { eligibleQueueItems, morningSelection } from '../dist/lib/morningQueue.js';
 import { keepAliveTarget } from '../dist/index.js';
 import { effectiveWebhookOrigin, effectiveWebhookSecret, isTelegramPollingEnabled } from '../dist/lib/telegram.js';
 
@@ -12,12 +12,11 @@ test('morning selection keeps six curated matches and every capture in rank orde
   assert.equal(rows.length, 11);
 });
 
-test('eligibleQueueItems requires minimumMatch for curated leads while always allowing user-saved leads', () => {
+test('morning eligibility reads queued leads regardless of their formerly stored score', () => {
   const where = eligibleQueueItems('user-1', new Date());
-  assert.deepEqual(where.OR, [
-    { matchScore: { gte: minimumMatch } },
-    { jobLead: { ownerId: 'user-1' } },
-  ]);
+  assert.equal(where.status, 'QUEUED');
+  assert.equal(where.userId, 'user-1');
+  assert.equal(where.OR, undefined);
 });
 
 test('telegram webhook origin and deterministic secret fall back cleanly to RENDER_EXTERNAL_URL', () => {

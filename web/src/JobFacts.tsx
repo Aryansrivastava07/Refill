@@ -1,5 +1,5 @@
-import { useId, useMemo, useState } from 'react'
-import { Check, Loader2, Plus } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { CheckCircle2, Loader2 } from 'lucide-react'
 
 export type Facts = {
   skills?: string[]
@@ -7,7 +7,6 @@ export type Facts = {
   compensation?: string | null
   summary?: string | null
 }
-const tabs = ['Skills', 'Experience', 'CTC'] as const
 
 const aliases: Record<string, string> = {
   reactjs: 'react',
@@ -53,10 +52,8 @@ export function JobFacts({
   matchReason?: string | null
   onAddSkill?: (skill: string) => Promise<void> | void
 }) {
-  const [active, setActive] = useState(0)
   const [addingSkillKey, setAddingSkillKey] = useState('')
   const [optimisticKeys, setOptimisticKeys] = useState<string[]>([])
-  const id = useId()
 
   const baseMatched = matchedSkillSet(candidateSkills, matchReason)
   const effectiveMatched = new Set([...baseMatched, ...optimisticKeys])
@@ -65,7 +62,6 @@ export function JobFacts({
     ? skills.filter(s => effectiveMatched.has(normalizeSkillKey(s))).length
     : 0
 
-  // Keep matched skills ordered first per listing without jumping pills mid-click.
   const skillsSignature = (skills || []).join('\u0001')
   const orderedSkills = useMemo(() => {
     if (!skills?.length) return skills
@@ -89,62 +85,80 @@ export function JobFacts({
     }
   }
 
-  return <section className="job-facts" aria-label="Job description">
-    <div role="tablist" aria-label="Job requirements" onKeyDown={event => {
-      const next = { ArrowRight: (active + 1) % 3, ArrowLeft: (active + 2) % 3, Home: 0, End: 2 }[event.key]
-      if (next === undefined) return
-      event.preventDefault()
-      setActive(next)
-      event.currentTarget.querySelectorAll('button')[next].focus()
-    }}>
-      {tabs.map((tab, i) => <button key={tab} role="tab" id={id + '-tab-' + i} aria-selected={active === i}
-        aria-controls={id + '-panel-' + i} tabIndex={active === i ? 0 : -1} onClick={() => setActive(i)}>{tab}</button>)}
-    </div>
-    {tabs.map((tab, i) => <div key={tab} role="tabpanel" hidden={active !== i} tabIndex={0} id={id + '-panel-' + i} aria-labelledby={id + '-tab-' + i}>
-      {i === 0 ? orderedSkills?.length ? <>
-        {(hasProfileSkills || onAddSkill) && (
-          <p className="skill-legend">
-            {hasProfileSkills ? `${matchedCount} of ${orderedSkills.length} listed skills match your profile` : `${orderedSkills.length} listed skills`}
-            {onAddSkill && matchedCount < orderedSkills.length && <span className="skill-legend-hint"> · Click a skill to add to profile</span>}
-          </p>
-        )}
-        <ul className="skill-list">
-          {orderedSkills.map((s, n) => {
-            const sk = normalizeSkillKey(s)
-            const matched = effectiveMatched.has(sk)
-            const isAdding = addingSkillKey === sk
-            if (matched) {
-              return <li key={n} className="skill-matched">
-                <Check size={13} aria-hidden="true"/>{s}
-              </li>
-            }
-            if (onAddSkill) {
-              return <li key={n} className="skill-unmatched skill-interactive">
-                <button
-                  type="button"
-                  className="skill-add-btn"
-                  disabled={!!addingSkillKey}
-                  aria-label={`Add ${s} to your profile skills`}
-                  title="Click to add skill to your profile"
-                  onClick={() => void handleAddSkill(s)}
-                >
-                  {isAdding ? <Loader2 size={13} className="spin" aria-hidden="true"/> : <Plus size={13} aria-hidden="true"/>}
+  return (
+    <section className="stitch-facts" aria-label="Role details">
+      {(experienceText || compensation) && (
+        <div className="stitch-chip-row">
+          {experienceText && <span className="stitch-meta-pill tabular-nums">{experienceText}</span>}
+          {compensation && <span className="stitch-meta-pill tabular-nums">{compensation}</span>}
+        </div>
+      )}
+
+      {summary && <p className="stitch-modal-summary">{summary}</p>}
+
+      {!!orderedSkills?.length && (
+        <div className="stitch-skill-match-section">
+          <div className="spread">
+            <span className="stitch-section-label">
+              Skill match{hasProfileSkills ? ` · ${matchedCount}/${orderedSkills.length}` : ''}
+            </span>
+            {onAddSkill && matchedCount < orderedSkills.length && (
+              <span className="stitch-muted-sm">Click unmatched skills to add to profile</span>
+            )}
+          </div>
+          <div className="stitch-skill-grid">
+            {orderedSkills.map((s, n) => {
+              const sk = normalizeSkillKey(s)
+              const matched = effectiveMatched.has(sk)
+              const isAdding = addingSkillKey === sk
+              if (matched) {
+                return (
+                  <div key={n} className="stitch-skill-grid-item is-matched">
+                    <CheckCircle2 size={15} aria-hidden="true" />
+                    <span>{s}</span>
+                  </div>
+                )
+              }
+              if (onAddSkill) {
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    disabled={isAdding}
+                    className="stitch-skill-grid-item is-addable"
+                    title={`Add "${s}" to your profile`}
+                    onClick={() => void handleAddSkill(s)}
+                  >
+                    <span>{s}</span>
+                    <span className="stitch-skill-add-hint">
+                      {isAdding ? <Loader2 size={13} className="spin" /> : '+ Add to profile'}
+                    </span>
+                  </button>
+                )
+              }
+              return (
+                <div key={n} className="stitch-skill-grid-item">
                   <span>{s}</span>
-                </button>
-              </li>
-            }
-            return <li key={n} className={hasProfileSkills ? 'skill-unmatched' : undefined}>{s}</li>
-          })}
-        </ul>
-      </> : 'Skills not specified.'
-        : i === 1 ? experienceText || 'Experience not specified.' : compensation || 'Compensation not disclosed.'}
-    </div>)}
-    <h3>Job summary</h3><p>{summary || 'The source did not provide a description.'}</p>
-  </section>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </section>
+  )
 }
 
-export function MatchDetails({ score, reason }: { score: number, reason: string | null }) {
-  return <section className="match" aria-label="Match explanation"><strong>{score}% match</strong>
-    {reason ? <ul>{reason.split('\n').map((line,i) => <li key={i}>{line}</li>)}</ul> : <p>Match details are unavailable for this score.</p>}
-  </section>
+export function MatchDetails({ score, reason, decision }: { score: number, reason: string | null, decision?: 'eligible' | 'review' | 'excluded' }) {
+  if (!reason) return null
+  const scored = decision !== 'excluded' && decision !== 'review'
+  return (
+    <div className="stitch-subcard">
+      <div className="spread">
+        <span className="stitch-section-label">{scored ? 'Match breakdown' : decision === 'review' ? 'Needs review' : 'Outside preferences'}</span>
+        {scored && <span className="stitch-match-pill tabular-nums">{score}% Match</span>}
+      </div>
+      {reason.split('\n').map((line, index) => <p className="stitch-muted-body" key={index}>{line}</p>)}
+    </div>
+  )
 }

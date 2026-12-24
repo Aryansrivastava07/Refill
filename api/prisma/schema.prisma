@@ -51,6 +51,7 @@ enum LinkStatus {
 }
 
 enum QueueStatus {
+  PICKED
   QUEUED
   APPLIED
   SKIPPED
@@ -71,6 +72,7 @@ enum CronStatus {
 model User {
   id                     String            @id @default(cuid())
   email                  String            @unique
+  googleSubject          String? @unique
   passwordHash           String
   name                   String
   // Encrypted BYOK Gemini API key (AES-256-GCM: base64(iv):base64(tag):base64(ciphertext))
@@ -90,6 +92,12 @@ model User {
   createdAt              DateTime          @default(now())
   updatedAt              DateTime          @updatedAt
 
+  whatsappNumber String? @unique
+  whatsappCode String? @unique
+  whatsappCodeExpires DateTime?
+  messages WorkspaceMessage[]
+  referralRequests ReferralRequest[]
+  applicationResumes ApplicationResume[]
   sessions               Session[]
   profile                CandidateProfile?
   resume                 SavedResume?
@@ -107,11 +115,56 @@ model SavedResume {
 
 model Session {
   tokenHash String @id
+  pushDevices PushDevice[]
   userId String
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   @@index([userId])
   @@index([expiresAt])
+}
+
+model PushDevice {
+  endpointHash String @id
+  sessionHash String
+  session Session @relation(fields: [sessionHash], references: [tokenHash], onDelete: Cascade)
+  subscriptionEnc String
+  lastDigestDay String?
+  updatedAt DateTime @updatedAt
+  @@index([sessionHash])
+}
+
+model WorkspaceMessage {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  prompt String
+  reply String
+  createdAt DateTime @default(now())
+  externalId String? @unique
+  @@index([userId,createdAt])
+}
+
+model ReferralRequest {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobLeadId String
+  company String
+  role String
+  recipient String
+  message String
+  status String @default("pending")
+  createdAt DateTime @default(now())
+  @@unique([userId, jobLeadId, recipient])
+}
+
+model ApplicationResume {
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slot Int
+  name String
+  content Bytes
+  @@id([userId, slot])
 }
 
 model CandidateProfile {
@@ -130,6 +183,9 @@ model CandidateProfile {
   targetRoles       String[]        @default([])
   skills            String[]        @default([])
   workModes         WorkMode[]      @default([])
+  allowStretch      Boolean         @default(true)
+  allowAdjacentRoles Boolean        @default(false)
+  onsiteCities      String[]        @default([])
   rawResumeText     String          @default("")
   resumeFileName    String?
   parsedJson        Json?
@@ -139,6 +195,8 @@ model CandidateProfile {
 }
 
 model JobLead {
+  discoveryExcluded Boolean @default(false)
+  missingSince DateTime? @db.Timestamptz(6)
   id              String          @id @default(cuid())
   // Null ownerId = shared curated ATS/API job; non-null = user-captured social lead
   ownerId         String?
@@ -202,6 +260,12 @@ model QueueItem {
   matchReason      String?
   status           QueueStatus @default(QUEUED)
   snoozedUntil     DateTime?
+  receipt          Json?
+  confirmationImage Bytes?
+  historyHidden    Boolean @default(false)
+  formAnswers       Json?
+  outcome          String?
+  emailDispatch    String?
   coldEmailSubject String?
   coldEmailBody    String?
   referralDmBody   String?
@@ -238,6 +302,20 @@ model CrawlWatermark {
   channel    String   @id
   lastCursor Int      @default(0)
   updatedAt  DateTime @updatedAt
+}
+
+model DiscoveryObservation {
+  channel     String
+  url         String
+  applyUrl    String?
+  firstSeenAt DateTime @default(now()) @db.Timestamptz(6)
+  lastSeenAt  DateTime @default(now()) @db.Timestamptz(6)
+  payload     Json
+  decision    String
+
+  @@id([channel, url])
+  @@index([url], map: "DiscoveryObservation_url")
+  @@index([applyUrl], map: "DiscoveryObservation_applyUrl")
 }
 
 model IngestionTask {

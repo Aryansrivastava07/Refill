@@ -8,10 +8,8 @@ worker/.venv/
 .pytest_cache/
 
 # Build outputs
-dist/
+
 build/
-web/dist/
-api/dist/
 
 # Environment & secrets
 .env
