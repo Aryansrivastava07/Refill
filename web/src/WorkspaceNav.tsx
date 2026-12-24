@@ -10,6 +10,7 @@ const baseTabs = [
 ]
 
 const secondaryPersonalTabs = [
+  { id: 'missed', title: 'Missed' },
   { id: 'review', title: 'Needs review' },
   { id: 'social', title: 'Social leads' },
   { id: 'chat', title: 'Chat' },

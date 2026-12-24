@@ -159,3 +159,15 @@ test('naturalLanguageJobSearch prioritizes 90% India over worldwide/foreign when
   assert.equal(berlinSearch.results.length, 1);
   assert.equal(berlinSearch.results[0].id, 'de-1');
 });
+
+test('search hides closed roles and returns the application deadline on both search paths', async () => {
+  const deadline = new Date(Date.now() + 86400000);
+  const jobs = [{ ...openReactJob, deadline: new Date(0) }, { ...openReactJob, id: 'active', deadline }];
+  for (const forceWeb of [false, true]) {
+    const response = await naturalLanguageJobSearch({ query: 'remote React', forceWeb }, {
+      loadOpenJobs: async () => jobs,
+      crawlWeb: async () => ({ candidates: jobs, crawledSources: ['fixture'] }),
+    });
+    assert.deepEqual(response.results.map(job => [job.id, job.deadline]), [['active', deadline]]);
+  }
+});

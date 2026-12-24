@@ -1428,3 +1428,43 @@ dialog[open]:has(.modal-form, .site-apply-fallback) { max-width: min(640px, 94vw
   .floating-bot-anchor .floating-bot-pill { width: 36px; padding: 0; }
   .floating-bot-pill span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
+
+.apply-by {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: .82rem;
+  color: var(--sub);
+}
+.apply-by time { font-weight: 650; color: var(--ink); }
+.stitch-card-footer button.quick-delete {
+  padding: 0;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  color: var(--sub);
+}
+.stitch-card-footer button.quick-delete:is(:hover, :focus-visible) {
+  color: #dc4444;
+  background: rgba(220, 68, 68, .1);
+}
+.experience-slider {
+  display: grid;
+  gap: 2px;
+  width: 166px;
+  max-width: 100%;
+  font-size: .78rem;
+  color: var(--sub);
+}
+.experience-slider span { display: flex; justify-content: space-between; }
+.experience-slider strong { color: var(--ink); }
+.experience-slider input[type=range] {
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  min-height: 20px;
+  height: 20px;
+  cursor: pointer;
+  accent-color: var(--ink);
+  box-shadow: none;
+}

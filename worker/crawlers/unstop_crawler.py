@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from worker.models import RawJobPost
+from worker.models import RawJobPost, application_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +33,8 @@ def parse_unstop_payload(payload: dict[str, Any], opp_type: str = "jobs") -> lis
         if not (title and raw_url):
             continue
         url = raw_url if raw_url.startswith("http") else f"https://unstop.com/{raw_url.lstrip('/')}"
-        deadline = _parse_iso_dt(item.get("end_date"))
-        if deadline and deadline < now:
+        deadline = application_deadline(item.get("end_date"))
+        if deadline and deadline <= now:
             continue
 
         company = ((item.get("organisation") or {}).get("name") or "").strip() or "Employer on Unstop"

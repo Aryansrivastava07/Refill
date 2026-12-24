@@ -119,7 +119,7 @@ export async function verifyLinks() {
         catch { /* Recheck transient failures later. */ }
         await prisma.jobLead.update({ where: { id: j.id }, data: { linkStatus: status, lastVerifiedAt: new Date() } });
     }
-    await prisma.jobLead.updateMany({ where: { deadline: { lt: new Date() } }, data: { linkStatus: 'EXPIRED' } });
+    await prisma.jobLead.updateMany({ where: { linkStatus: { not: 'EXPIRED' }, deadline: { lte: new Date() } }, data: { linkStatus: 'EXPIRED' } });
     // Expire un-updated scraped India aggregator listings after 14 days to keep feed fresh.
     await prisma.jobLead.updateMany({
         where: {

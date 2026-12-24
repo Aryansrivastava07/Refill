@@ -23,6 +23,7 @@ export type FilterableJob = {
 
 export type JobFilterState = {
   role: string
+  years: number
   experience: string
   ctc: string
   skills: string[]
@@ -33,6 +34,7 @@ export type JobFilterState = {
 
 export const emptyJobFilters: JobFilterState = {
   role: '',
+  years: -1,
   experience: '',
   ctc: '',
   skills: [],
@@ -114,7 +116,7 @@ export function extractSalaryLpa(job: Pick<FilterableJob, 'compensation' | 'sala
 function parseExperienceYears(job: Pick<FilterableJob, 'minYearsExp' | 'maxYearsExp' | 'experienceText' | 'role'>): [number, number] | null {
   if (typeof job.minYearsExp === 'number' || typeof job.maxYearsExp === 'number') {
     const lo = typeof job.minYearsExp === 'number' ? job.minYearsExp : 0
-    const hi = typeof job.maxYearsExp === 'number' ? job.maxYearsExp : (lo >= 10 ? 50 : lo + 2)
+    const hi = typeof job.maxYearsExp === 'number' ? job.maxYearsExp : Infinity
     return [lo, Math.max(lo, hi)]
   }
   const text = `${job.experienceText || ''} ${job.role || ''}`
@@ -123,7 +125,7 @@ function parseExperienceYears(job: Pick<FilterableJob, 'minYearsExp' | 'maxYears
   const plus = text.match(/(\d+(?:\.\d+)?)\s*\+\s*(?:yrs?|years?)/i)
   if (plus) {
     const lo = Number(plus[1])
-    return [lo, lo >= 10 ? 50 : lo + 2]
+    return [lo, Infinity]
   }
   const single = text.match(/\b(\d+(?:\.\d+)?)\s*(?:yrs?|years?)\b/i)
   if (single) {
@@ -133,11 +135,25 @@ function parseExperienceYears(job: Pick<FilterableJob, 'minYearsExp' | 'maxYears
   return null
 }
 
+export function ExperienceSlider({ years, change }: { years: number, change: (value: number) => void }) {
+  const label = years < 0 ? 'Any' : years === 0 ? 'Fresher' : years === 20 ? '20+ years' : years + (years === 1 ? ' year' : ' years')
+  return <label className="experience-slider">
+    <span>Experience <strong>{label}</strong></span>
+    <input type="range" min={-1} max={20} step={1} value={years} aria-label="Years of experience"
+      aria-valuetext={label} onChange={event => change(event.currentTarget.valueAsNumber)} />
+  </label>
+}
+
 export function matchesJobFilters(job: FilterableJob, filters: JobFilterState): boolean {
   if (filters.role.trim()) {
     const q = filters.role.trim().toLowerCase()
     const roleText = `${job.role} ${job.normalizedRole || ''} ${job.company}`.toLowerCase()
     if (!roleText.includes(q)) return false
+  }
+
+  if (filters.years >= 0) {
+    const range = parseExperienceYears(job) ?? experienceBounds[job.experienceLevel?.toUpperCase() || '']
+    if (!range || range[1] < filters.years || (filters.years < 20 && range[0] > filters.years)) return false
   }
 
   if (filters.experience) {
@@ -189,6 +205,7 @@ export function matchesJobFilters(job: FilterableJob, filters: JobFilterState): 
 export function countActiveFilters(filters: JobFilterState): number {
   return (
     (filters.role.trim() ? 1 : 0) +
+    (filters.years >= 0 ? 1 : 0) +
     (filters.experience ? 1 : 0) +
     (filters.ctc ? 1 : 0) +
     (filters.skills.length > 0 ? 1 : 0) +
@@ -330,14 +347,15 @@ export function JobFiltersBar({
       </label>
 
       <div className="stitch-filter-actions">
+        <ExperienceSlider years={filters.years} change={years => onChange({ ...filters, years })} />
         <label className="stitch-filter-select-wrap">
           <span className="sr-only">Experience</span>
           <select
-            aria-label="Experience"
+            aria-label="Experience level"
             value={filters.experience}
             onChange={e => onChange({ ...filters, experience: e.target.value })}
           >
-            <option value="">Experience: All</option>
+            <option value="">All levels</option>
             {experienceOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
           </select>
         </label>

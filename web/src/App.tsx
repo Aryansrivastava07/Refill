@@ -1,10 +1,11 @@
 import { JobFacts, MatchDetails, normalizeSkillKey } from './JobFacts'
+import { ExperienceSlider, emptyJobFilters, matchesJobFilters } from './JobFilters'
 import { PublicJobs } from './LiveLeads'
 import { useEffect, useMemo, useState } from 'react'
 import { Analytics } from '@vercel/analytics/react'
 import { SpeedInsights } from '@vercel/speed-insights/react'
 import { MotionConfig } from 'motion/react'
-import { Aperture, Check, CheckCheck, CircleCheck, Clipboard, Clock3, ExternalLink, FileText, Inbox, Mail, MapPin, PanelTop, Send, Sunrise } from 'lucide-react'
+import { Aperture, Check, CheckCheck, CircleCheck, Clipboard, Clock3, ExternalLink, FileText, Inbox, Mail, MapPin, PanelTop, Send, Sunrise, Trash2 } from 'lucide-react'
 import { LandingPage } from './LandingPage'
 import { SwipeCard } from './SwipeCard'
 import { drafts, jobs as baseDemoJobs, profile, readEntries, statusOf, type Job, type Status } from './demo'
@@ -26,7 +27,7 @@ function sanitizeMetric<T extends { url: string }>(event: T): T {
 
 function route() {
   const id = location.hash.slice(1)
-  if (id === 'discover' || id === 'account/chat' || id === 'account/referrals' || id === 'account/picked' || id === 'account/social' || id === 'account/review' || id === 'account/extension') return id
+  if (id === 'discover' || id === 'account/chat' || id === 'account/referrals' || id === 'account/missed' || id === 'account/picked' || id === 'account/social' || id === 'account/review' || id === 'account/extension') return id
   if (id.startsWith('account/') && tabs.some(tab => 'account/' + tab.id === id)) return id
   return tabs.some(tab => tab.id === id) ? id : ''
 }
@@ -108,15 +109,17 @@ export function App() {
   const [entries, setEntries] = useState(readEntries)
   const [now, setNow] = useState(Date.now)
   const [detailId, setDetailId] = useState('')
+  const [years, setYears] = useState(-1)
   const [filters, setFilters] = useState(defaults)
   const [demoSkills, setDemoSkills] = useState<string[]>(profile.skills)
   const jobs = useMemo(() => (
     baseDemoJobs.map(job => {
+      const experienceText = job.id === 'razorpay' ? '2+ years' : job.level === 'Associate' ? '1–3 years' : '2–5 years'
       const m = rank(
-        { ...job, experienceLevel: 'UNKNOWN', experienceText: job.id === 'razorpay' ? '2+ years' : job.level === 'Associate' ? '1–3 years' : '2–5 years' },
+        { ...job, experienceLevel: 'UNKNOWN', experienceText },
         { skills: demoSkills, targetRoles: profile.roles, yearsOfExperience: 3, experienceLevel: 'MID' },
       )
-      return { ...job, score: m.matchScore, matchReason: m.matchReason }
+      return { ...job, experienceText, score: m.matchScore, matchReason: m.matchReason }
     }).sort((a, b) => b.score - a.score)
   ), [demoSkills])
   function addDemoSkill(skill: string) {
@@ -147,9 +150,10 @@ export function App() {
   const status = (job: Job) => statusOf(entries, job.id, now)
   const queued = jobs.filter(j => status(j) === 'Queued')
   const applied = jobs.filter(j => status(j) === 'Applied')
+  const visible = jobs.filter(j => status(j) !== 'Deleted' && matchesJobFilters({ ...j, sourceType: j.source }, { ...emptyJobFilters, years }))
   const listed = tab === 'leads'
-    ? jobs.filter(j => (!filters.Status || status(j) === filters.Status) && (!filters.Source || j.source === filters.Source) && (!filters['Work mode'] || j.mode === filters['Work mode']) && (!filters.Experience || j.level === filters.Experience))
-    : tab === 'picked' ? jobs.filter(j => status(j) === 'Picked') : tab === 'applied'
+    ? visible.filter(j => (!filters.Status || status(j) === filters.Status) && (!filters.Source || j.source === filters.Source) && (!filters['Work mode'] || j.mode === filters['Work mode']) && (!filters.Experience || j.level === filters.Experience))
+    : tab === 'picked' ? visible.filter(j => status(j) === 'Picked') : tab === 'applied'
       ? applied
       : queued
   const current = listed.find(j => j.id === detailId) ?? null
@@ -189,6 +193,7 @@ export function App() {
         </div>
       )}
       {tab === 'profile' ? <Profile skills={demoSkills} /> : tab === 'integrations' ? <Integrations /> : <>
+        {(tab === 'leads' || tab === 'picked') && <ExperienceSlider years={years} change={setYears} />}
         {tab === 'leads' && <div className="stitch-filter-bar"><div className="filters">{(Object.keys(defaults) as (keyof typeof defaults)[]).map(key => <label key={key}>{key}<select value={filters[key]} onChange={e => setFilters({ ...filters, [key]: e.target.value })}><option value="">All</option>{filterOptions[key].map(op => <option key={op}>{op}</option>)}</select></label>)}</div></div>}
         {listed.length > 0 && tab === 'queue' ? (
           <div className="stitch-queue-shell">
@@ -257,6 +262,7 @@ export function App() {
                 <div className="stitch-card-footer">
                   <div className="stitch-card-footer-left">
                     <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
+                    {tab !== 'applied' && <button className="quick-delete" aria-label={'Delete ' + j.role + ' at ' + j.company} onClick={() => setEntries(prev => ({ ...prev, [j.id]: { status: 'Deleted' } }))}><Trash2 size={16}/></button>}
                     <a className="button btn-compact" href={j.portal} target="_blank" rel="noreferrer"><ExternalLink size={14} />Apply</a>
                   </div>
                   {s === 'Queued' || s === 'Picked'
@@ -287,6 +293,6 @@ export function App() {
       </footer>
     )}
     <ToastHost />
-    {modal === 'reset' && <Dialog title="Reset the demo queue?" close={() => setModal(null)}><p>Return all six sample leads to the morning queue and clear their application statuses.</p><div className="stitch-modal-footer"><button type="button" onClick={() => setModal(null)}>Cancel</button><button type="button" className="primary" onClick={() => { setEntries({}); setDetailId(''); setModal(null); showToast('Sample queue restored.', 'success') }}>Restore sample queue</button></div></Dialog>}
+    {modal === 'reset' && <Dialog title="Reset the demo queue?" close={() => setModal(null)}><p>Return all six sample leads to the morning queue and clear their application statuses.</p><div className="stitch-modal-footer"><button type="button" onClick={() => setModal(null)}>Cancel</button><button type="button" className="primary" onClick={() => { setEntries({}); setYears(-1); setDetailId(''); setModal(null); showToast('Sample queue restored.', 'success') }}>Restore sample queue</button></div></Dialog>}
   </MotionConfig>
 }

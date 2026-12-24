@@ -28,6 +28,7 @@ export type SearchIntent = {
 };
 
 export type SearchCandidate = {
+  deadline?: Date | null;
   id: string;
   role: string;
   company: string;
@@ -387,6 +388,7 @@ function toResult(candidate: SearchCandidate, score: number, highlights: string[
     workMode: candidate.workMode,
     experienceLevel: candidate.experienceLevel,
     normalizedRole: candidate.normalizedRole ?? null,
+    deadline: candidate.deadline,
     minYearsExp: candidate.minYearsExp ?? null,
     maxYearsExp: candidate.maxYearsExp ?? null,
     salaryMinLpa: candidate.salaryMinLpa ?? null,
@@ -413,6 +415,7 @@ async function crawlHimalayas(intent: SearchIntent): Promise<SearchCandidate[]> 
     jobs: z.array(z.object({
       title: z.string(),
       companyName: z.string(),
+      expiryDate: z.coerce.number().nullish().catch(null),
       applicationLink: z.string(),
       guid: z.string(),
       locationRestrictions: z.array(z.string()).nullish(),
@@ -438,6 +441,7 @@ async function crawlHimalayas(intent: SearchIntent): Promise<SearchCandidate[]> 
       sourceUrl,
       applyUrl: j.applicationLink,
       attribution: 'Himalayas',
+      deadline: j.expiryDate ? new Date(j.expiryDate * 1000) : null,
       workMode: 'REMOTE',
       experienceLevel: inferExperienceLevel(j.title, raw),
       experienceText: null,
@@ -614,6 +618,7 @@ function boardListingsToCandidates(prefix: string, items: Listing[], fallbackAtt
     attribution: j.attribution ?? fallbackAttribution,
     workMode: j.workMode ?? (j.remote ? 'REMOTE' : 'UNKNOWN'),
     experienceLevel: j.experienceLevel ?? inferExperienceLevel(j.role, j.description),
+    deadline: j.deadline,
     experienceText: j.experienceText ?? null,
     compensation: j.compensation ?? null,
     summary: j.description ? cleanText(j.description).slice(0, 360) : null,
@@ -670,7 +675,7 @@ async function defaultLoadOpenJobs(intent: SearchIntent, after?: { scrapedAt: Da
     summary, "rawSourceText", "experienceText", compensation, skills)
     LIKE ${'%' + term.replace(/[!%_]/g, '!$&') + '%'} ESCAPE '!'`);
   return prisma.$queryRaw<Array<SearchCandidate & { scrapedAt: Date }>>`
-    SELECT id, "scrapedAt", role, company, location, "sourceType", "sourceUrl", "applyUrl", attribution,
+    SELECT id, deadline, "scrapedAt", role, company, location, "sourceType", "sourceUrl", "applyUrl", attribution,
       "workMode", "experienceLevel", "experienceText", compensation, "normalizedRole",
       "minYearsExp", "maxYearsExp", "salaryMinLpa", "salaryMaxLpa", summary, "rawSourceText", eligibility, skills
     FROM "JobLead"
@@ -683,7 +688,7 @@ async function defaultLoadOpenJobs(intent: SearchIntent, after?: { scrapedAt: Da
 function collectMatches(candidates: SearchCandidate[], intent: SearchIntent, origin: 'open_jobs' | 'web_crawl',
   seen: Set<string>, groups: Map<string, SearchResult[]>) {
   for (const job of candidates) {
-    if (excludedFromDiscovery(job.role)) continue;
+    if ((job.deadline && job.deadline.getTime() <= Date.now()) || excludedFromDiscovery(job.role)) continue;
     let key: string;
     try {
       key = leadKey(job.company, job.role, job.applyUrl || job.sourceUrl || job.id);

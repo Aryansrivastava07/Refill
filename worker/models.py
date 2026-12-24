@@ -1,11 +1,25 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 ExperienceTier = Literal["INTERN", "FRESHER", "JUNIOR", "MID", "SENIOR", "STAFF"]
 WorkModeType = Literal["REMOTE", "HYBRID", "ONSITE", "UNKNOWN"]
+
+
+def application_deadline(value: str | None) -> datetime | None:
+    """Date-only Indian job listings stay open through the last millisecond of the day."""
+    if not value:
+        return None
+    try:
+        text = str(value).strip()
+        if len(text) == 10:
+            text += "T23:59:59.999+05:30"
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
 
 
 class RawJobPost(BaseModel):

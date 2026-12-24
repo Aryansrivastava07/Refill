@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 import httpx
 from bs4 import BeautifulSoup
 
-from worker.models import RawJobPost
+from worker.models import RawJobPost, application_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +61,8 @@ def parse_job_page(url: str, html: str) -> list[RawJobPost]:
                 locations.append("India")
             if not locations:
                 continue
-            deadline = _date(job.get("validThrough"))
-            if deadline and deadline < datetime.now(timezone.utc):
+            deadline = application_deadline(job.get("validThrough"))
+            if deadline and deadline <= datetime.now(timezone.utc):
                 continue
             result.append(RawJobPost(
                 source_channel=f"company:{host}", board_key=host, attribution=employer["name"],

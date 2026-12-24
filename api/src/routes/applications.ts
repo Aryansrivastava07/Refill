@@ -65,7 +65,7 @@ async function getItem(userId: string, jobLeadId: string) {
   if (!item) throw new HttpError(404, 'Job not found.');
   if (item.status === 'APPLIED' || item.emailDispatch)
     throw new HttpError(409, 'Application already sent or awaiting confirmation.');
-  if (item.jobLead.linkStatus === 'EXPIRED' || (item.jobLead.deadline && item.jobLead.deadline < new Date()))
+  if (item.jobLead.linkStatus === 'EXPIRED' || (item.jobLead.deadline && item.jobLead.deadline <= new Date()))
     throw new HttpError(410, 'This job has expired.');
   return item;
 }

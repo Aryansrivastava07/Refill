@@ -104,7 +104,7 @@ export function createApp() {
         ...(q.workMode ? { workMode: q.workMode } : {}),
       },
       select: {
-        rawSourceText: true, summary: true, experienceText: true, compensation: true, skills: true, experienceLevel: true,
+        deadline: true, workMode: true, rawSourceText: true, summary: true, experienceText: true, compensation: true, skills: true, experienceLevel: true,
         normalizedRole: true, minYearsExp: true, maxYearsExp: true, salaryMinLpa: true, salaryMaxLpa: true,
         id: true, role: true, company: true, location: true, attribution: true, boardKey: true, sourceType: true, sourceUrl: true, applyUrl: true, eligibility: true,
       },

@@ -227,6 +227,7 @@ class WorkerDB:
                                 job.salary_max_lpa,
                                 job.normalized_role,
                                 job.posted_at,
+                                job.deadline,
                                 existing_id,
                             )
                         )
@@ -292,6 +293,7 @@ class WorkerDB:
                             "salaryMaxLpa" = COALESCE("salaryMaxLpa", %s),
                             "normalizedRole" = COALESCE("normalizedRole", %s),
                             "postedAt" = COALESCE("postedAt", %s),
+                            "deadline" = COALESCE(%s, "deadline"),
                             "linkStatus" = 'OPEN',
                             "updatedAt" = NOW()
                         WHERE id = %s
@@ -330,6 +332,7 @@ class WorkerDB:
                           "scrapedAt" = EXCLUDED."scrapedAt",
                           "dedupHash" = EXCLUDED."dedupHash",
                           "embedding" = COALESCE("JobLead"."embedding", EXCLUDED."embedding"),
+                          "deadline" = COALESCE(EXCLUDED."deadline", "JobLead"."deadline"),
                           "linkStatus" = 'OPEN',
                           "updatedAt" = NOW()
                         """,
@@ -352,6 +355,25 @@ class WorkerDB:
                     (str(max_age_days),),
                 )
                 count = cur.rowcount or 0
+                # Retain application history even when a listing is shared by several users.
+                cur.execute(
+                    """
+                    DELETE FROM "QueueItem" q USING "JobLead" j
+                    WHERE q."jobLeadId" = j.id AND q.status <> 'APPLIED'
+                      AND (j.deadline + INTERVAL '1 month' <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
+                           OR (j.deadline IS NULL AND j."linkStatus" = 'EXPIRED'
+                               AND j."updatedAt" + INTERVAL '1 month' <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
+                    """
+                )
+                cur.execute(
+                    """
+                    DELETE FROM "JobLead" j
+                    WHERE (j.deadline + INTERVAL '1 month' <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
+                           OR (j.deadline IS NULL AND j."linkStatus" = 'EXPIRED'
+                               AND j."updatedAt" + INTERVAL '1 month' <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
+                      AND NOT EXISTS (SELECT 1 FROM "QueueItem" q WHERE q."jobLeadId" = j.id)
+                    """
+                )
             conn.commit()
         return count
 
@@ -487,6 +509,7 @@ class WorkerDB:
                       %s, %s, %s, 'UNKNOWN'::"LinkStatus", %s::vector, NOW(), NOW()
                     )
                     ON CONFLICT ("scopeKey", "dedupeKey") DO UPDATE SET
+                      "deadline" = COALESCE(EXCLUDED."deadline", "JobLead"."deadline"),
                       "company" = EXCLUDED."company",
                       "role" = EXCLUDED."role",
                       "normalizedRole" = EXCLUDED."normalizedRole",

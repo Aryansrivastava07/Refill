@@ -333,7 +333,7 @@ export async function captureLead(
         : sourceType(input.url),
     sourceUrl: input.url ?? null,
     rawSourceText: sourceText ?? null,
-    deadline: finalLead.deadline ? new Date(finalLead.deadline) : null,
+    deadline: finalLead.deadline ? new Date(finalLead.deadline + 'T23:59:59.999+05:30') : null,
     recruiterEmail: finalLead.recruiterEmail || null,
     linkStatus: 'UNKNOWN' as const,
   };

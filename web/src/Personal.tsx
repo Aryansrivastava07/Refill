@@ -362,6 +362,7 @@ function Keys({ account, update }: { account: Account, update: (a: Account) => v
 }
 const tabSubtitles: Record<string, string> = {
   queue: 'Swipe right to prepare an application, or left to skip.',
+  missed: 'Unapplied openings stay here for one month after closing.',
   picked: 'Your picks, ready for applications and recruiter outreach.',
   leads: 'Curated and captured jobs matching your resume and preferences.',
   applied: 'Jobs you have marked as applied, kept for follow-ups and interview prep.',
@@ -372,7 +373,7 @@ const tabSubtitles: Record<string, string> = {
   integrations: 'Manage the mobile app, notifications, Telegram, Gemini, resumes and your morning digest.',
 }
 export function Personal({ tab, dark, onToggleDark, session }: { tab: string; dark: boolean; onToggleDark: () => void; session: 'unknown' | 'guest' | 'member' }) {
-  const isLeadTab = ['queue', 'leads', 'social', 'review', 'picked', 'applied'].includes(tab)
+  const isLeadTab = ['queue', 'leads', 'social', 'review', 'picked', 'missed', 'applied'].includes(tab)
   const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning'
     : isLeadTab && tab !== 'leads' ? 'workspace/leads?view=' + tab : 'workspace/leads'
   const [account, setAccount] = useState<Account | null>(null)
@@ -504,11 +505,12 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
         <div className="stitch-page-head">
           <div>
             <div className="eyebrow">{account?.name || 'Personal'} workspace</div>
-            <h1>{tab === 'extension' ? 'Chrome extension' : tab === 'review' ? 'Needs review' : tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1>
+            <h1>{tab === 'extension' ? 'Chrome extension' : tab === 'review' ? 'Needs review' : tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'missed' ? 'Missed' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1>
             <p className="stitch-page-sub">{tabSubtitles[tab] || ''}</p>
           </div>
           {tab === 'integrations' && <a className="button extension-link" href="#account/extension">Chrome extension</a>}
-          {isLeadTab && <div className="toolbar-actions">
+          {isLeadTab && tab !== 'missed' && <div className="toolbar-actions">
+            {(tab === 'picked' || tab === 'leads') && <a className="button" href="#account/missed">Missed</a>}
             {(tab === 'leads' || tab === 'queue') && <a className="button" href="#account/review">Needs review</a>}
             {tab === 'review' && <a className="button" href="#account/profile">Check profile</a>}
             {(tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
@@ -542,7 +544,7 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
         >
-          <LiveLeads review={tab === 'review'} picked={tab === 'picked'} key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id, status) => setLeads(old => old.map(l => l.jobLead.id === id ? { ...l, status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null } : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill} />
+          <LiveLeads missed={tab === 'missed'} review={tab === 'review'} picked={tab === 'picked'} key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id, status) => setLeads(old => old.map(l => l.jobLead.id === id ? { ...l, status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null } : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill} />
         </motion.div></>}
       </>}
       {account && <ApplyBotWidget jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))} />}

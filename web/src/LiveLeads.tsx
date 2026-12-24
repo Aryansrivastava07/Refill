@@ -11,7 +11,30 @@ import { ReferralFinderPanel } from './ReferralFinderPanel'
 import { request } from './lib/api'
 import { showToast } from './Toast'
 
+const dateFormat = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
+
+function ApplyBy({ deadline }: { deadline?: string | null }) {
+  return <span className="apply-by"><Clock3 size={14} aria-hidden="true" />Apply till {deadline
+    ? <time dateTime={deadline} title={new Date(deadline).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST'}>{dateFormat.format(new Date(deadline))}</time>
+    : 'Not specified'}</span>
+}
+
+function useDeadlineClock(deadlines: (string | null | undefined)[]) {
+  const [now, setNow] = useState(Date.now)
+  const next = deadlines.reduce<number>((soonest, date) => {
+    const time = date ? Date.parse(date) : NaN
+    return time > now ? Math.min(time, soonest) : soonest
+  }, Infinity)
+  useEffect(() => {
+    if (!Number.isFinite(next)) return
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(2147483647, Math.max(1, next - Date.now())))
+    return () => clearTimeout(timer)
+  }, [next, now])
+  return now
+}
+
 type Listing = Facts & {
+  deadline?: string | null
   id: string
   role: string
   normalizedRole?: string | null
@@ -222,6 +245,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
       const payload = isWebCrawl
         ? {
             listing: {
+              deadline: item.deadline,
               company: item.company,
               role: item.role,
               location: item.location || 'Unspecified',
@@ -252,7 +276,9 @@ export function PublicJobs({ personal }: { personal: boolean }) {
     }
   }
 
-  const displayed: Array<Listing | SearchListing> = searchResult ? searchResult.results : rows
+  const results = searchResult ? searchResult.results : rows
+  const now = useDeadlineClock(results.map(j => j.deadline))
+  const displayed: Array<Listing | SearchListing> = results.filter(j => !j.deadline || Date.parse(j.deadline) > now)
   const filtered = displayed.filter(j => matchesJobFilters(j, filters))
   const hasFilters = countActiveFilters(filters) > 0
 
@@ -317,7 +343,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
       </div>}
     </section>
 
-    {searchResult && searchResult.results.length === 0 && !searching && <div className="panel empty">
+    {searchResult && displayed.length === 0 && !searching && <div className="panel empty">
       <Search />
       <h2>No jobs matched “{searchResult.query}”</h2>
       <p>Try broadening the location, removing strict constraints, or switching keywords.</p>
@@ -362,6 +388,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
             </div>
             {searchItem && <span className="stitch-match-pill" title="Based on your search terms">{searchItem.relevanceScore}% search relevance</span>}
           </div>
+          <ApplyBy deadline={j.deadline} />
           <p className="lead-meta-line">{metaParts.join(' · ')}</p>
           {!!j.skills?.length && <ul className="skill-list compact-skills">
             {j.skills.slice(0, 4).map((s, n) => <li key={n}>{s}</li>)}
@@ -385,16 +412,17 @@ export function PublicJobs({ personal }: { personal: boolean }) {
     {!searchResult && <>
       {error && <p role="alert">{error}</p>}
       <div className="load-more">
-        {loading ? <div className="loader-inline" role="status"><Loader2 size={18} className="spin" /><span>Loading open roles…</span></div> : more || error ? <button type="button" onClick={() => load(rows.at(-1)?.id)}>{error ? 'Retry' : 'Load more roles'}</button> : !rows.length && <p>No open roles yet. <a href="#queue" className="textlink">Explore the sample queue</a></p>}
+        {loading ? <div className="loader-inline" role="status"><Loader2 size={18} className="spin" /><span>Loading open roles…</span></div> : more || error ? <button type="button" onClick={() => load(rows.at(-1)?.id)}>{error ? 'Retry' : 'Load more roles'}</button> : !displayed.length && <p>No open roles yet. <a href="#queue" className="textlink">Explore the sample queue</a></p>}
       </div>
     </>}
 
-    {detail && <Dialog title={detail.role} subtitle={detail.company + (detail.location ? ' · ' + detail.location : '')} close={() => setDetail(null)}>
+    {detail && (!detail.deadline || Date.parse(detail.deadline) > now) && <Dialog title={detail.role} subtitle={detail.company + (detail.location ? ' · ' + detail.location : '')} close={() => setDetail(null)}>
       <div className="lead-detail-modal">
         <div className="stitch-modal-badges">
           <span className="stitch-cat-pill">{readable(detail.sourceType)}</span>
           <span className="stitch-verified-pill">{'origin' in detail && detail.origin === 'web_crawl' ? 'Web crawl' : 'Verified open'}</span>
         </div>
+        <ApplyBy deadline={detail.deadline} />
         <JobFacts {...detail} candidateSkills={candidateSkills} onAddSkill={personal ? addPublicSkill : undefined} />
         <ReferralFinderPanel company={detail.company} role={detail.role} location={detail.location} personal={Boolean(personal)} autoLoad />
         <div className="stitch-modal-footer-split">
@@ -481,7 +509,7 @@ function LeadDetailView({
       <span className="eyebrow">{readable(j.sourceType)}</span>
       <div className="lead-badges">
         <span className="badge">{readable(lead.status)}</span>
-        <span className={'badge' + (isExpired ? ' badge-warn' : '')}>{isExpired ? 'Expired' : j.linkStatus === 'OPEN' ? 'Verified open' : 'Unverified'}</span>
+        <span className={'badge' + (isExpired ? ' badge-warn' : '')}>{isExpired ? 'Closed' : j.linkStatus === 'OPEN' ? 'Verified open' : 'Unverified'}</span>
       </div>
     </div>
     <div className="role-head">
@@ -493,7 +521,7 @@ function LeadDetailView({
       {j.workMode !== 'UNKNOWN' && <span>{readable(j.workMode)}</span>}
       {(j.experienceText || j.experienceLevel !== 'UNKNOWN') && <span>{j.experienceText || readable(j.experienceLevel)}</span>}
       {j.compensation && <span>{j.compensation}</span>}
-      {j.deadline && <span>Deadline: {j.deadline.slice(0, 10)}</span>}
+      <ApplyBy deadline={j.deadline} />
     </div>
     <Links job={j} expired={isExpired}/>
     <JobFacts {...j} candidateSkills={candidateSkills} matchReason={lead.matchReason} onAddSkill={onAddSkill}/>
@@ -513,8 +541,8 @@ function LeadDetailView({
       {lead.receipt.provider==='Lever' && <button onClick={async()=>{try{setProof((await request<{image:string}>('workspace/leads/'+j.id+'/proof')).image)}catch(e){showToast((e as Error).message,'info')}}}>View confirmation screenshot</button>}
       {proof && <img style={{maxWidth:'100%'}} src={proof} alt="Employer submission confirmation"/>}
     </section>}
-    <ReferralEmail lead={lead}/>
-    <div className="detail-footer">
+    {!isExpired && <ReferralEmail lead={lead}/>}
+    {!isExpired && <div className="detail-footer">
       <div className="actions">
         {lead.status === 'QUEUED' ? <>
           <button type="button" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'SKIPPED')}>Skip</button>
@@ -527,7 +555,7 @@ function LeadDetailView({
         <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey}/>
         {['QUEUED', 'PICKED'].includes(lead.status) && <button type="button" className="primary" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 className="spin"/> : <Check/>}Mark applied</button>}
       </div>
-    </div>
+    </div>}
   </>
 }
 
@@ -558,6 +586,7 @@ function CaptionPasteForm({
 export function LiveLeads({
   leads,
   queue,
+  missed = false,
   picked = false,
   social = false,
   review = false,
@@ -571,6 +600,7 @@ export function LiveLeads({
 }: {
   leads: Lead[]
   queue: boolean
+  missed?: boolean
   picked?: boolean
   social?: boolean
   review?: boolean
@@ -588,15 +618,17 @@ export function LiveLeads({
   const [pasteId, setPasteId] = useState('')
   const [pasteText, setPasteText] = useState('')
   const [filters, setFilters] = useState<JobFilterState>(emptyJobFilters)
-  const expired = (l: Lead) => l.jobLead.linkStatus === 'EXPIRED' || Boolean(l.jobLead.deadline && Date.parse(l.jobLead.deadline) < Date.now())
-  const baseRows = review ? leads.filter(l => l.status === 'QUEUED' && l.decision === 'review')
+  const now = useDeadlineClock(leads.map(l => l.jobLead.deadline))
+  const expired = (l: Lead) => l.jobLead.linkStatus === 'EXPIRED' || Boolean(l.jobLead.deadline && Date.parse(l.jobLead.deadline) <= now)
+  const selected = review ? leads.filter(l => l.status === 'QUEUED' && l.decision === 'review')
     : picked ? leads.filter(l => l.status === 'PICKED') : queue
     ? leads.filter(l => l.status === 'QUEUED' && !expired(l))
     : applied
       ? leads.filter(l => l.status === 'APPLIED')
       : leads
+  const baseRows = applied ? selected : selected.filter(l => expired(l) === missed)
   const rows = baseRows.filter(l => matchesJobFilters({ ...l.jobLead, status: l.status }, filters))
-  const detailLead = detailId ? rows.find(l => l.jobLead.id === detailId) || leads.find(l => l.jobLead.id === detailId) || null : null
+  const detailLead = detailId ? rows.find(l => l.jobLead.id === detailId) || baseRows.find(l => l.jobLead.id === detailId) || null : null
   const hasFilters = countActiveFilters(filters) > 0
 
   async function change(id: string, status: string, exit?: Promise<void>) {
@@ -649,7 +681,7 @@ export function LiveLeads({
     catch { showToast('Select the draft and copy it manually.', 'info') }
   }
 
-  const emptyMessage = review ? 'There are no jobs waiting for more information.'
+  const emptyMessage = missed ? 'Unapplied jobs appear here when they close.' : review ? 'There are no jobs waiting for more information.'
     : social
     ? 'No social or Telegram leads yet. Forward a post to your linked Telegram bot or click Add lead above.'
     : applied
@@ -665,13 +697,13 @@ export function LiveLeads({
         items={baseRows.map(l => ({ ...l.jobLead, status: l.status }))}
         filters={filters}
         onChange={setFilters}
-        showStatus={!queue && !applied && !review}
+        showStatus={!queue && !applied && !review && !missed}
         totalFiltered={rows.length}
       />
     )}
     {!rows.length && <div className="panel empty">
       <Inbox />
-      <h2>{hasFilters ? 'No matching leads for these filters' : review ? 'Nothing to review' : picked ? 'No picked jobs yet' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
+      <h2>{hasFilters ? 'No matching leads for these filters' : missed ? 'No missed jobs' : review ? 'Nothing to review' : picked ? 'No picked jobs yet' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
       <p>{hasFilters ? 'Reset filters to see all matching leads.' : picked ? 'Pick a job from your morning queue to see it here.' : emptyMessage}</p>
       {hasFilters ? <button type="button" onClick={() => setFilters(emptyJobFilters)}>Clear filters</button> : applied && <a href="#account/queue" className="button">Review Morning queue</a>}
     </div>}
@@ -719,6 +751,7 @@ export function LiveLeads({
                     {forwarded && <span className="stitch-tag-muted">Social lead</span>}
                   </div>
                 </div>
+                <ApplyBy deadline={j.deadline} />
                 {metaLine && <p className="lead-meta-line">{metaLine}</p>}
                 {!!ordered.length && <ul className="skill-list compact-skills">
                   {ordered.slice(0, 4).map((s, n) => {
@@ -783,6 +816,7 @@ export function LiveLeads({
               </div>
             </div>
             {(l.decision === 'review' || l.decision === 'excluded') && <p className="lead-state warn">{l.matchReason}</p>}
+            <ApplyBy deadline={j.deadline} />
             {metaLine && <p className="lead-meta-line">{metaLine}</p>}
             {!!ordered.length && <ul className="skill-list compact-skills">
               {ordered.slice(0, 4).map((s, n) => {
@@ -797,7 +831,11 @@ export function LiveLeads({
             <div className="stitch-card-footer">
               <div className="stitch-card-footer-left">
                 <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
-                {l.status === 'PICKED' ? (
+                {remove && !applied && !review && !missed && <button type="button" className="quick-delete" disabled={!!busy}
+                  title="Delete lead" aria-label={`Delete ${j.role} at ${j.company}`} onClick={() => deleteLead(j.id)}>
+                  <Trash2 size={16} aria-hidden="true" />
+                </button>}
+                {missed ? null : l.status === 'PICKED' ? (
                   <button type="button" className="btn-compact" disabled={!!l.emailDispatch} onClick={() => setApplying(l)}>
                     {l.emailDispatch === 'sent' ? 'Mail sent' : l.emailDispatch ? 'Awaiting confirmation' : 'Review & Apply'}
                   </button>
@@ -825,7 +863,7 @@ export function LiveLeads({
                   <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey} compact />
                 )}
               </div>
-              {unindexed && replace && hasKey
+              {missed ? null : unindexed && replace && hasKey
                 ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => reextract(j.id)}>{busy === j.id ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}{busy === j.id ? 'Re-indexing…' : 'Re-index'}</button>
                 : ['QUEUED', 'PICKED'].includes(l.status)
                   ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => change(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 size={14} className="spin" /> : <Check size={14} />}Mark applied</button>
@@ -837,7 +875,7 @@ export function LiveLeads({
         })}
       </div>
     )}
-    {applying && <SiteApply key={applying.jobLead.id} lead={applying} saveDraft={(subject,message)=>replace?.({...applying,status:'PICKED',coldEmailSubject:subject,coldEmailBody:message})} close={() => setApplying(null)} markApplied={() => {
+    {applying && !expired(applying) && <SiteApply key={applying.jobLead.id} lead={applying} saveDraft={(subject,message)=>replace?.({...applying,status:'PICKED',coldEmailSubject:subject,coldEmailBody:message})} close={() => setApplying(null)} markApplied={() => {
       update(applying.jobLead.id,'APPLIED'); setApplying(null); showToast('Marked as applied. Find it in Applied.', 'success')
     }} done={() => {
       update(applying.jobLead.id,'APPLIED'); setApplying(null); showToast('Application submitted. Find it in Applied.', 'success')

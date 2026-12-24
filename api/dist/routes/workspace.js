@@ -390,19 +390,24 @@ workspace.get('/leads', handle(async (req, res) => {
     const review = req.query.view === 'review';
     const now = new Date();
     await wakeSnoozed(userId);
-    const where = social ? { userId, jobLead: { ownerId: userId } }
-        : picked ? { userId, status: 'PICKED' }
+    const missed = req.query.view === 'missed';
+    const active = { linkStatus: { not: 'EXPIRED' }, OR: [{ deadline: null }, { deadline: { gt: now } }] };
+    const where = missed ? {
+        userId, historyHidden: false, status: { notIn: ['APPLIED', 'SKIPPED'] },
+        jobLead: { OR: [{ deadline: { lte: now } }, { linkStatus: 'EXPIRED' }] },
+    } : social ? { userId, historyHidden: false, jobLead: { ...active, ownerId: userId } }
+        : picked ? { userId, jobLead: active, status: 'PICKED' }
             : applied ? { userId, status: 'APPLIED', historyHidden: false }
                 : morning || review ? eligibleQueueItems(userId, now)
-                    : { userId };
+                    : { userId, historyHidden: false, jobLead: active };
     let rows = await prisma.queueItem.findMany({
         where,
         select: leadSelect,
-        orderBy: applied ? [{ appliedAt: 'desc' }, { updatedAt: 'desc' }] : queueOrder,
+        orderBy: missed ? [{ jobLead: { deadline: { sort: 'desc', nulls: 'last' } } }] : applied ? [{ appliedAt: 'desc' }, { updatedAt: 'desc' }] : queueOrder,
     });
     const profile = await prisma.candidateProfile.findUnique({ where: { userId } });
     const candidate = candidateForRank(profile);
-    const history = social || applied || picked;
+    const history = missed || social || applied || picked;
     const hasLegacyScore = rows.some(item => item.status === 'QUEUED' && !item.emailDispatch &&
         /\bSkills \d+\/50\b/.test(item.matchReason || '') && availableForMatching(item.jobLead, now));
     if (!history && profile && (!rows.length || hasLegacyScore)) {
@@ -438,6 +443,7 @@ const saveSearchListingSchema = z.union([
             summary: z.string().trim().max(4000).nullish(),
             compensation: z.string().trim().max(300).nullish(),
             experienceText: z.string().trim().max(300).nullish(),
+            deadline: z.string().datetime().nullish(),
             minYearsExp: z.number().min(0).max(100).nullish(),
             maxYearsExp: z.number().min(0).max(100).nullish(),
             applyUrl: webUrl,
@@ -451,7 +457,7 @@ workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req
     const userId = res.locals.user.id;
     const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true, profile: true, geminiApiKeyEnc: true } });
     const source = 'jobLeadId' in input
-        ? await prisma.jobLead.findFirst({ where: { id: input.jobLeadId, ownerId: null, linkStatus: 'OPEN' } })
+        ? await prisma.jobLead.findFirst({ where: { id: input.jobLeadId, ownerId: null, linkStatus: 'OPEN', OR: [{ deadline: null }, { deadline: { gt: new Date() } }] } })
         : null;
     if ('jobLeadId' in input && !source)
         throw new HttpError(404, 'Open job not found.');
@@ -481,10 +487,12 @@ workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req
             ...('listing' in input ? input.listing : null),
             rawSourceText: ('listing' in input ? input.listing.summary : null) ?? null,
             eligibility: ('listing' in input ? input.listing.location : null) || null,
-            deadline: null,
+            deadline: 'listing' in input && input.listing.deadline ? new Date(input.listing.deadline) : null,
             recruiterEmail: null,
             attribution: ('listing' in input ? input.listing.attribution : null) ?? 'Web search',
         };
+    if (item.deadline && item.deadline <= new Date())
+        throw new HttpError(410, 'Applications have closed.');
     const requirements = {
         minYearsExp: item.minYearsExp, maxYearsExp: item.maxYearsExp,
         postedAt: source?.postedAt, isIndiaEligible: source?.isIndiaEligible,
@@ -517,6 +525,7 @@ workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req
         },
         update: {
             ...requirements,
+            deadline: item.deadline ?? undefined,
             summary: item.summary ?? undefined,
             compensation: item.compensation ?? undefined,
             experienceText: item.experienceText ?? undefined,
@@ -606,7 +615,7 @@ workspace.post('/leads/:id/reextract', aiLimit, express.json({ limit: '100kb' })
             compensation: parsed.compensation || existing.compensation,
             experienceText: parsed.experienceText || existing.experienceText,
             eligibility: parsed.eligibility || existing.eligibility,
-            deadline: parsed.deadline && !Number.isNaN(Date.parse(parsed.deadline)) ? new Date(parsed.deadline) : existing.deadline,
+            deadline: parsed.deadline && !Number.isNaN(Date.parse(parsed.deadline)) ? new Date(parsed.deadline + 'T23:59:59.999+05:30') : existing.deadline,
             recruiterEmail: parsed.recruiterEmail || existing.recruiterEmail,
             applyUrl: resolvedApplyUrl,
             skills: parsed.skills.length ? parsed.skills : existing.skills,
@@ -626,7 +635,10 @@ workspace.post('/leads/:id/reextract', aiLimit, express.json({ limit: '100kb' })
 }));
 workspace.patch('/leads/:id', express.json({ limit: '1kb' }), handle(async (req, res) => {
     const { status } = z.object({ status: z.enum(['PICKED', 'APPLIED', 'QUEUED', 'SNOOZED', 'SKIPPED']) }).parse(req.body);
-    const result = await prisma.queueItem.updateMany({ where: { userId: res.locals.user.id, jobLeadId: String(req.params.id) }, data: {
+    const result = await prisma.queueItem.updateMany({ where: {
+            userId: res.locals.user.id, jobLeadId: String(req.params.id),
+            jobLead: { linkStatus: { not: 'EXPIRED' }, OR: [{ deadline: null }, { deadline: { gt: new Date() } }] },
+        }, data: {
             status, appliedAt: status === 'APPLIED' ? new Date() : null, snoozedUntil: status === 'SNOOZED' ? new Date(Date.now() + 86400000) : null,
         } });
     if (!result.count)
@@ -637,7 +649,11 @@ workspace.delete('/leads/:id', handle(async (req, res) => {
     const userId = res.locals.user.id;
     const jobLeadId = String(req.params.id);
     const deleted = await prisma.$transaction(async (tx) => {
-        const removedQueue = await tx.queueItem.deleteMany({ where: { userId, jobLeadId } });
+        // Keep a dismissal for shared jobs so matching cannot immediately re-add them.
+        const removedQueue = await tx.queueItem.updateMany({
+            where: { userId, jobLeadId, jobLead: { ownerId: null } },
+            data: { status: 'SKIPPED', historyHidden: true, snoozedUntil: null },
+        });
         const removedOwned = await tx.jobLead.deleteMany({ where: { id: jobLeadId, ownerId: userId } });
         return removedQueue.count + removedOwned.count;
     });

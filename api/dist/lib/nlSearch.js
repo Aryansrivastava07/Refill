@@ -331,6 +331,7 @@ function toResult(candidate, score, highlights, origin) {
         workMode: candidate.workMode,
         experienceLevel: candidate.experienceLevel,
         normalizedRole: candidate.normalizedRole ?? null,
+        deadline: candidate.deadline,
         minYearsExp: candidate.minYearsExp ?? null,
         maxYearsExp: candidate.maxYearsExp ?? null,
         salaryMinLpa: candidate.salaryMinLpa ?? null,
@@ -356,6 +357,7 @@ async function crawlHimalayas(intent) {
         jobs: z.array(z.object({
             title: z.string(),
             companyName: z.string(),
+            expiryDate: z.coerce.number().nullish().catch(null),
             applicationLink: z.string(),
             guid: z.string(),
             locationRestrictions: z.array(z.string()).nullish(),
@@ -382,6 +384,7 @@ async function crawlHimalayas(intent) {
                 sourceUrl,
                 applyUrl: j.applicationLink,
                 attribution: 'Himalayas',
+                deadline: j.expiryDate ? new Date(j.expiryDate * 1000) : null,
                 workMode: 'REMOTE',
                 experienceLevel: inferExperienceLevel(j.title, raw),
                 experienceText: null,
@@ -559,6 +562,7 @@ function boardListingsToCandidates(prefix, items, fallbackAttribution) {
         attribution: j.attribution ?? fallbackAttribution,
         workMode: j.workMode ?? (j.remote ? 'REMOTE' : 'UNKNOWN'),
         experienceLevel: j.experienceLevel ?? inferExperienceLevel(j.role, j.description),
+        deadline: j.deadline,
         experienceText: j.experienceText ?? null,
         compensation: j.compensation ?? null,
         summary: j.description ? cleanText(j.description).slice(0, 360) : null,
@@ -607,7 +611,7 @@ async function defaultLoadOpenJobs(intent, after) {
     summary, "rawSourceText", "experienceText", compensation, skills)
     LIKE ${'%' + term.replace(/[!%_]/g, '!$&') + '%'} ESCAPE '!'`);
     return prisma.$queryRaw `
-    SELECT id, "scrapedAt", role, company, location, "sourceType", "sourceUrl", "applyUrl", attribution,
+    SELECT id, deadline, "scrapedAt", role, company, location, "sourceType", "sourceUrl", "applyUrl", attribution,
       "workMode", "experienceLevel", "experienceText", compensation, "normalizedRole",
       "minYearsExp", "maxYearsExp", "salaryMinLpa", "salaryMaxLpa", summary, "rawSourceText", eligibility, skills
     FROM "JobLead"
@@ -618,7 +622,7 @@ async function defaultLoadOpenJobs(intent, after) {
 }
 function collectMatches(candidates, intent, origin, seen, groups) {
     for (const job of candidates) {
-        if (excludedFromDiscovery(job.role))
+        if ((job.deadline && job.deadline.getTime() <= Date.now()) || excludedFromDiscovery(job.role))
             continue;
         let key;
         try {
