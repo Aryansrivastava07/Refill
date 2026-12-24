@@ -1,11 +1,11 @@
 import express, { Router } from 'express';
 import { env } from '../config/env.js';
 import { answerApplicationQuestion } from '../lib/applyAssistant.js';
-import { captureLead, captureSchema, enqueueReelExtractionTask, expandSourceContent, extractLeadFromContent, resolveApplyUrl, shouldQueueAsyncExtraction, userKey } from '../lib/capture.js';
+import { captureLead, captureSchema, enqueueReelExtractionTask, expandSourceContent, extractLeadFromContent, enrichSharedLead, shouldQueueAsyncExtraction, userKey } from '../lib/capture.js';
 import { buildCandidateEmbeddingText, generateEmbedding, toPgVectorLiteral } from '../lib/embeddings.js';
 import { verifyTailoredCv } from '../lib/cvVerifier.js';
 import { buildCanonicalLatexPreview, checkAtsParseability } from '../lib/atsChecker.js';
-import { isSharedPostUrl } from '../lib/publicPost.js';
+import { fallbackLeadFromSource, isSharedPostUrl } from '../lib/publicPost.js';
 import { jobDetails } from '../lib/jobDetails.js';
 import { leadKey } from '../lib/leadKey.js';
 import { mergeCandidateSkill, rank } from '../lib/matching.js';
@@ -579,19 +579,24 @@ workspace.post('/leads/:id/reextract', aiLimit, express.json({ limit: '100kb' })
   const existing = await prisma.jobLead.findFirst({ where: { id: jobLeadId, ownerId: userId } });
   if (!existing) throw new HttpError(404, 'Saved lead not found.');
 
-  const key = await userKey(userId);
-  const initialText = pastedText || existing.rawSourceText || undefined;
+  const key = await userKey(userId).catch(() => '');
+  const initialText = pastedText || existing.rawSourceText?.split('\n\nVerified listing: ')[0] || undefined;
   const expanded = await expandSourceContent(existing.sourceUrl ?? undefined, initialText);
   if (!expanded.sourceText?.trim() && !expanded.mediaParts.length && !existing.sourceUrl) {
     throw new HttpError(422, 'No caption or readable URL is stored for this lead.');
   }
 
-  const parsed = await extractLeadFromContent({
-    key,
-    url: existing.sourceUrl ?? undefined,
-    ...expanded,
-  });
   const sourceText = expanded.sourceText || existing.rawSourceText || null;
+  const basic = fallbackLeadFromSource(sourceText ?? undefined, existing.sourceUrl ?? undefined);
+  const parsed = (key ? await extractLeadFromContent({
+    key, url: existing.sourceUrl ?? undefined, ...expanded,
+  }).catch(() => null) : null) ?? {
+    ...basic,
+    company: ['Instagram Reel', 'Saved Lead', 'Forwarded Clip'].includes(basic.company) ||
+      basic.company === existing.sourceUrl?.split('/')[2]?.replace(/^www\./, '') ? existing.company : basic.company,
+    role: /^Saved Hiring /.test(basic.role) ? existing.role : basic.role,
+    summary: existing.summary || basic.summary,
+  };
   const nextCompany = parsed.company || existing.company;
   const nextRole = parsed.role || existing.role;
   const nextLocation = parsed.location || existing.location;
@@ -600,34 +605,24 @@ workspace.post('/leads/:id/reextract', aiLimit, express.json({ limit: '100kb' })
     existing.applyUrl && !isSharedPostUrl(existing.applyUrl, isBoardListing ? null : existing.sourceUrl)
       ? existing.applyUrl
       : '';
-  const resolvedApplyUrl = await resolveApplyUrl({
-    key,
-    company: nextCompany,
-    role: nextRole,
-    location: nextLocation,
-    sourceUrl: existing.sourceUrl,
-    sourceText,
-    extractedApplyUrl: parsed.applyUrl || cleanExistingApply,
-  });
-
+  const enriched = await enrichSharedLead({
+    company: nextCompany, role: nextRole, location: nextLocation,
+    workMode: parsed.workMode !== 'UNKNOWN' ? parsed.workMode : existing.workMode,
+    experienceLevel: parsed.experienceLevel !== 'UNKNOWN' ? parsed.experienceLevel : existing.experienceLevel,
+    summary: parsed.summary || existing.summary || '',
+    compensation: parsed.compensation || existing.compensation || '',
+    experienceText: parsed.experienceText || existing.experienceText || '',
+    eligibility: parsed.eligibility || existing.eligibility || '',
+    deadline: parsed.deadline, recruiterEmail: parsed.recruiterEmail || existing.recruiterEmail || '',
+    applyUrl: parsed.applyUrl || cleanExistingApply,
+    skills: parsed.skills.length ? parsed.skills : existing.skills,
+  }, existing.sourceUrl, sourceText, key);
+  if (!enriched.applyUrl && !cleanExistingApply && /^Saved Hiring /.test(enriched.role)) {
+    throw new HttpError(422, 'Could not identify the job. Please paste its caption or application link.');
+  }
   const updatedLead = await prisma.jobLead.update({
     where: { id: existing.id },
-    data: {
-      company: nextCompany,
-      role: nextRole,
-      location: nextLocation,
-      workMode: parsed.workMode !== 'UNKNOWN' ? parsed.workMode : existing.workMode,
-      experienceLevel: parsed.experienceLevel !== 'UNKNOWN' ? parsed.experienceLevel : existing.experienceLevel,
-      summary: parsed.summary || existing.summary,
-      compensation: parsed.compensation || existing.compensation,
-      experienceText: parsed.experienceText || existing.experienceText,
-      eligibility: parsed.eligibility || existing.eligibility,
-      deadline: parsed.deadline && !Number.isNaN(Date.parse(parsed.deadline)) ? new Date(parsed.deadline + 'T23:59:59.999+05:30') : existing.deadline,
-      recruiterEmail: parsed.recruiterEmail || existing.recruiterEmail,
-      applyUrl: resolvedApplyUrl,
-      skills: parsed.skills.length ? parsed.skills : existing.skills,
-      rawSourceText: sourceText,
-    },
+    data: { ...enriched, deadline: enriched.deadline ?? existing.deadline, applyUrl: enriched.applyUrl || cleanExistingApply },
   });
 
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true, profile: true } });

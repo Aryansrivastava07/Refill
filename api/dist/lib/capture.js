@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { applicationDate, employerOpenings, lookupJob, statedDeadline } from './jobLookup.js';
 import { env } from '../config/env.js';
 import { z } from 'zod';
 import { basicDraft, candidateForRank, rank } from './queue.js';
@@ -9,7 +10,7 @@ import { HttpError } from '../middleware/errorHandler.js';
 import { extract, extractFromUrl, leadSchema, webUrl } from './gemini.js';
 import { canonicalizePublicPostUrl, fallbackLeadFromSource, fetchPublicPostContent, isKnownJobPortalUrl, isSharedPostUrl, pickBestExternalApplyUrl, searchApplyUrlCandidates, } from './publicPost.js';
 import { fileSchema, mediaPart } from './uploads.js';
-export const leadExtractTask = 'Extract one hiring opportunity. For unrelated content or missing company or role, leave the missing required fields empty. Summarize the responsibilities in one or two sentences. Copy stated experience requirements and compensation including currency, period and whether it is base pay or CTC. Leave missing fields empty. Set applyUrl ONLY to an actual job application portal, company career page, ATS listing, or application form URL found in the content—NEVER put the Instagram Reel, Telegram, X, or LinkedIn feed/post URL itself into applyUrl.';
+export const leadExtractTask = 'Extract one hiring opportunity. For unrelated content or missing company or role, leave the missing required fields empty. Summarize the responsibilities in one or two sentences. Copy the explicit application closing date into deadline as YYYY-MM-DD. Never use a posting date, joining date or estimated date. Copy stated experience requirements and compensation including currency, period and whether it is base pay or CTC. Leave missing fields empty. Set applyUrl ONLY to an actual job application portal, company career page, ATS listing, or application form URL found in the content—NEVER put the Instagram Reel, Telegram, X, or LinkedIn feed/post URL itself into applyUrl.';
 const placeholderCompanies = new Set(['instagram reel', 'forwarded clip', 'saved lead', 'instagram.com', 't.me', 'linkedin.com', 'x.com', 'twitter.com']);
 const placeholderRoles = new Set(['saved hiring reel', 'forwarded hiring clip', 'saved hiring post']);
 function isPlaceholderIdentity(company, role) {
@@ -28,7 +29,7 @@ async function findMatchingOpenApplyUrl(company, role, sourceUrl) {
         const openLeads = await prisma.jobLead.findMany({
             where: {
                 ownerId: null,
-                linkStatus: 'OPEN',
+                linkStatus: 'OPEN', OR: [{ deadline: null }, { deadline: { gt: new Date() } }],
                 company: { contains: cleanCompany, mode: 'insensitive' },
             },
             select: { company: true, role: true, applyUrl: true },
@@ -121,7 +122,7 @@ export async function enqueueReelExtractionTask(userId, payload) {
         ...payload, url,
         text: payload.url && url ? payload.text?.replace(payload.url, url) : payload.text,
     };
-    return prisma.$transaction(async (tx) => {
+    const { task, start } = await prisma.$transaction(async (tx) => {
         // Serialize repeated shares from the same account while a Reel is still pending.
         await tx.$queryRaw `SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
         const select = { id: true, status: true };
@@ -132,20 +133,34 @@ export async function enqueueReelExtractionTask(userId, payload) {
             },
             select,
         });
-        return active ?? tx.ingestionTask.create({
-            data: { userId, taskType: 'REEL_EXTRACT', status: 'PENDING', payload: content },
+        if (active)
+            return { task: active, start: false };
+        // Claim on creation. The Python worker recovers interrupted attempts and unreadable media.
+        const task = await tx.ingestionTask.create({
+            data: { userId, taskType: 'REEL_EXTRACT', status: 'PROCESSING', payload: content },
             select,
         });
+        return { task, start: true };
     });
+    if (start) {
+        void captureLead(userId, { url, text: content.text }, {
+            telegram: Boolean(payload.telegramChatId), sourceAnchor: payload.sourceAnchor, taskId: task.id,
+        }).catch(async () => {
+            await prisma.ingestionTask.updateMany({
+                where: { id: task.id, status: 'PROCESSING', attempts: 0 },
+                data: { status: 'PENDING' },
+            });
+        }).catch(() => console.warn('[capture] Worker recovery required for task', task.id));
+    }
+    return task;
 }
-export async function expandSourceContent(url, initialText, file) {
+export async function expandSourceContent(url, initialText, file, includeMedia = false) {
     let sourceText = initialText;
     let directFetched = false;
     let mediaParts = [];
     const needsUrlExpansion = Boolean(url && !file && (!sourceText || sourceText.replace(url, '').trim().length < 80));
     if (needsUrlExpansion && url) {
-        // Express stays free of heavyweight yt-dlp spawns; heavy Reel extraction runs in the Python reel_worker.
-        const content = await fetchPublicPostContent(url, { includeMedia: false, enableYtDlp: false });
+        const content = await fetchPublicPostContent(url, { includeMedia, enableYtDlp: false });
         if (content.text && !sourceText?.includes(content.text)) {
             directFetched = true;
             sourceText = [sourceText, content.text].filter(Boolean).join('\n\n');
@@ -211,6 +226,33 @@ export const captureSchema = z.object({
     text: z.string().trim().min(1).max(100000).optional(),
     file: fileSchema.optional(),
 }).strict().refine(i => i.url || i.text || i.file, 'Add a URL, caption, or clip.');
+export async function enrichSharedLead(lead, sourceUrl, sourceText, key) {
+    const found = await lookupJob({ ...lead, sourceUrl, sourceText, extractedApplyUrl: lead.applyUrl }, { catalogue: findMatchingOpenApplyUrl, boards: employerOpenings });
+    const extra = found && key && (!found.eligibility || !found.experienceText || !found.deadline)
+        ? await extract(key, leadExtractTask + ' Use only this job page. Never infer dates from posting dates.', [{ text: found.details }], leadSchema).catch(() => null)
+        : null;
+    const original = pickBestExternalApplyUrl(sourceText, sourceUrl) || sourceUrl || '';
+    const direct = isKnownJobPortalUrl(original) && webUrl.safeParse(original).success ? original : '';
+    const deadline = found?.deadline ?? statedDeadline(sourceText || '') ?? applicationDate(lead.deadline)
+        ?? (extra?.deadline && found?.details.includes(extra.deadline) ? applicationDate(extra.deadline) : null);
+    return {
+        company: found?.company || lead.company, role: found?.role || lead.role,
+        location: found?.location || extra?.location || lead.location,
+        workMode: found && found.workMode !== 'UNKNOWN' ? found.workMode : extra && extra.workMode !== 'UNKNOWN' ? extra.workMode : lead.workMode,
+        experienceLevel: found && found.experienceLevel !== 'UNKNOWN' ? found.experienceLevel : extra && extra.experienceLevel !== 'UNKNOWN' ? extra.experienceLevel : lead.experienceLevel,
+        experienceText: found?.experienceText || extra?.experienceText || lead.experienceText,
+        eligibility: found?.eligibility || extra?.eligibility || lead.eligibility,
+        compensation: found?.compensation || extra?.compensation || lead.compensation,
+        summary: extra?.summary || found?.summary || lead.summary,
+        skills: [...new Set([...lead.skills, ...(found?.skills ?? []), ...(extra?.skills ?? [])])].slice(0, 100),
+        recruiterEmail: lead.recruiterEmail || found?.recruiterEmail || extra?.recruiterEmail || null,
+        minYearsExp: found?.minYearsExp, maxYearsExp: found?.maxYearsExp, postedAt: found?.postedAt ?? undefined,
+        deadline, applyUrl: found?.applyUrl || direct,
+        rawSourceText: [sourceText?.split('\n\nVerified listing: ')[0], found && 'Verified listing: ' + found.applyUrl + '\n' + found.details].filter(Boolean).join('\n\n') || null,
+        lastVerifiedAt: found ? new Date() : undefined,
+        linkStatus: found?.closed || (deadline && deadline <= new Date()) ? 'EXPIRED' : found ? 'OPEN' : 'UNKNOWN',
+    };
+}
 export async function captureLead(userId, input, options = false) {
     const telegram = typeof options === 'boolean' ? options : Boolean(options.telegram);
     const explicitAnchor = typeof options === 'object' ? options.sourceAnchor : undefined;
@@ -222,7 +264,8 @@ export async function captureLead(userId, input, options = false) {
     catch (err) {
         warning = err instanceof HttpError ? err.message : 'Gemini key not connected; saved with basic extraction.';
     }
-    const expanded = await expandSourceContent(input.url, input.text, input.file);
+    const taskId = typeof options === 'object' ? options.taskId : undefined;
+    const expanded = await expandSourceContent(input.url, input.text, input.file, Boolean(taskId && key));
     const sourceText = expanded.sourceText;
     let parsed = null;
     let aiUsed = false;
@@ -239,16 +282,7 @@ export async function captureLead(userId, input, options = false) {
     const mergedCompany = parsed?.company || fallback.company;
     const mergedRole = parsed?.role || fallback.role;
     const mergedLocation = parsed?.location || fallback.location;
-    const resolvedApplyUrl = await resolveApplyUrl({
-        key,
-        company: mergedCompany,
-        role: mergedRole,
-        location: mergedLocation,
-        sourceUrl: input.url ?? null,
-        sourceText: sourceText ?? null,
-        extractedApplyUrl: parsed?.applyUrl || fallback.applyUrl,
-    });
-    const finalLead = {
+    const finalLead = await enrichSharedLead({
         company: mergedCompany,
         role: mergedRole,
         location: mergedLocation,
@@ -260,9 +294,12 @@ export async function captureLead(userId, input, options = false) {
         eligibility: parsed?.eligibility || fallback.eligibility,
         deadline: parsed?.deadline || fallback.deadline,
         recruiterEmail: parsed?.recruiterEmail || fallback.recruiterEmail,
-        applyUrl: resolvedApplyUrl,
+        applyUrl: parsed?.applyUrl || fallback.applyUrl,
         skills: parsed?.skills?.length ? parsed.skills : fallback.skills,
-    };
+    }, input.url, sourceText, key);
+    if (taskId && isPlaceholderIdentity(finalLead.company, finalLead.role)) {
+        throw new Error('Reel needs media extraction by the worker.');
+    }
     const fallbackAnchor = input.url
         || explicitAnchor
         || (input.file ? `urn:clip:${createHash('sha256').update(input.file.base64).digest('hex').slice(0, 24)}` : '')
@@ -280,10 +317,6 @@ export async function captureLead(userId, input, options = false) {
                 ? 'INSTAGRAM_REEL'
                 : sourceType(input.url),
         sourceUrl: input.url ?? null,
-        rawSourceText: sourceText ?? null,
-        deadline: finalLead.deadline ? new Date(finalLead.deadline + 'T23:59:59.999+05:30') : null,
-        recruiterEmail: finalLead.recruiterEmail || null,
-        linkStatus: 'UNKNOWN',
     };
     const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true, profile: true } });
     const match = rank(data, candidateForRank(user.profile));
@@ -302,13 +335,21 @@ export async function captureLead(userId, input, options = false) {
         const lead = await tx.jobLead.upsert({
             where: { scopeKey_dedupeKey: { scopeKey: userId, dedupeKey: resolvedKey } },
             create: saved,
-            update: saved,
+            update: { ...saved, deadline: saved.deadline ?? undefined, applyUrl: saved.applyUrl || undefined },
         });
         await tx.queueItem.upsert({
             where: { userId_jobLeadId: { userId, jobLeadId: lead.id } },
             create: { userId, jobLeadId: lead.id, ...match, ...draft },
             update: match,
         });
+        if (taskId) {
+            const completed = await tx.ingestionTask.updateMany({
+                where: { id: taskId, userId, status: 'PROCESSING', attempts: 0 },
+                data: { status: 'COMPLETED', resultLeadId: lead.id, errorMessage: null },
+            });
+            if (!completed.count)
+                throw new Error('Task ownership changed.');
+        }
         return lead.id;
     });
     return { id, aiUsed, warning: aiUsed ? undefined : warning };

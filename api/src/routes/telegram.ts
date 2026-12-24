@@ -151,7 +151,7 @@ async function processMessage(msg: z.infer<typeof message>, chat: string) {
       text: input.data.text,
       telegramChatId: chat,
     });
-    return `Queued Reel for background extraction (task ${task.id}). It will appear in Social leads & Queue shortly.`;
+    return `Checking the reel and searching for the job listing (task ${task.id}). See Social leads or Missed for closed jobs.`;
   }
   const result = await captureLead(user.id, input.data, { telegram: true, sourceAnchor });
   return result.aiUsed

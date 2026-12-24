@@ -548,7 +548,7 @@ function LeadDetailView({
           <button type="button" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'SKIPPED')}>Skip</button>
           <button type="button" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'SNOOZED')}><Clock3/>Snooze 24h</button>
         </> : <button type="button" disabled={!!busy} onClick={() => onChangeStatus(j.id, 'QUEUED')}>Return to queue</button>}
-        {onReextract && j.ownerId && <button type="button" disabled={!!busy} onClick={() => onReextract(j.id)}>{busy === j.id ? <Loader2 className="spin"/> : <RefreshCw/>}{busy === j.id ? 'Extracting…' : 'Re-extract AI'}</button>}
+        {onReextract && j.ownerId && <button type="button" disabled={!!busy} onClick={() => onReextract(j.id)}>{busy === j.id ? <Loader2 className="spin"/> : <RefreshCw/>}{busy === j.id ? 'Extracting…' : 'Check job page'}</button>}
         {onRemove && <button type="button" className="btn-danger" disabled={!!busy} onClick={() => onRemove(j.id)}>{busy === j.id ? <Loader2 className="spin"/> : <Trash2/>}Remove</button>}
       </div>
       <div className="actions">
@@ -652,7 +652,7 @@ export function LiveLeads({
       const updated = await request<Lead>('workspace/leads/' + id + '/reextract', 'POST', text ? { text } : {})
       replace?.(updated)
       setPasteId(''); setPasteText('')
-      showToast('Lead re-extracted with AI.', 'success')
+      showToast(expired(updated) ? 'Applications closed. Find this job in Missed.' : updated.jobLead.applyUrl ? 'Job details refreshed.' : 'Lead saved. No matching job link found.', 'info')
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Unable to re-extract lead.'
       showToast(msg, 'error')
@@ -851,7 +851,7 @@ export function LiveLeads({
                       {['Interview', 'Offer', 'Not selected'].map(o => <option key={o}>{o}</option>)}
                     </select>
                   </label>
-                ) : hasSharedPostLink && j.sourceUrl ? (
+                ) : !cardApplyUrl && hasSharedPostLink && j.sourceUrl ? (
                   <a className="button btn-compact" href={j.sourceUrl} target="_blank" rel="noreferrer" aria-label={`View shared post for ${j.role} at ${j.company}`}>
                     <ExternalLink size={14} />Shared post
                   </a>
@@ -863,7 +863,7 @@ export function LiveLeads({
                   <CvBuilder key={j.id} jobId={j.id} role={j.role} company={j.company} hasKey={hasKey} compact />
                 )}
               </div>
-              {missed ? null : unindexed && replace && hasKey
+              {missed ? null : unindexed && replace && j.ownerId
                 ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => reextract(j.id)}>{busy === j.id ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}{busy === j.id ? 'Re-indexing…' : 'Re-index'}</button>
                 : ['QUEUED', 'PICKED'].includes(l.status)
                   ? <button type="button" className="primary btn-compact" disabled={!!busy} onClick={() => change(j.id, 'APPLIED')}>{busy === j.id ? <Loader2 size={14} className="spin" /> : <Check size={14} />}Mark applied</button>
@@ -890,12 +890,12 @@ export function LiveLeads({
           candidateSkills={candidateSkills}
           busy={busy}
           onChangeStatus={change}
-          onReextract={replace && hasKey ? reextract : undefined}
+          onReextract={replace ? reextract : undefined}
           onRemove={remove ? deleteLead : undefined}
           onAddSkill={onAddSkill ? skill => onAddSkill(skill, detailLead.jobLead.id) : undefined}
           onCopy={copy}
         />
-        {pasteId === detailLead.jobLead.id && replace && hasKey && <CaptionPasteForm busy={!!busy} text={pasteText} setText={setPasteText} onSubmit={() => void reextract(detailLead.jobLead.id, pasteText.trim())}/>}
+        {pasteId === detailLead.jobLead.id && replace && <CaptionPasteForm busy={!!busy} text={pasteText} setText={setPasteText} onSubmit={() => void reextract(detailLead.jobLead.id, pasteText.trim())}/>}
       </div>
     </Dialog>}
   </>

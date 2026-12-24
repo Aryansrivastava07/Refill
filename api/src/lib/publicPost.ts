@@ -93,7 +93,7 @@ export async function isSafePublicUrl(rawUrl: string): Promise<boolean> {
   }
 }
 
-function decodeHtml(text: string): string {
+export function decodeHtml(text: string): string {
   return text
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
@@ -386,13 +386,25 @@ async function safeFetch(
   return { response: new Response(null, { status: 310 }), finalUrl: current, reason: trace.join('>') + ':max_hops' };
 }
 
-async function fetchPageHtml(url: string, userAgent: string): Promise<{ html: string; finalUrl: string; outcome: string }> {
+export async function fetchPageHtml(url: string, userAgent = fetchUserAgents[2]): Promise<{ html: string; finalUrl: string; outcome: string }> {
   const fetched = await safeFetch(url, userAgent, 8000);
   if (!fetched.response.ok) {
     await fetched.response.body?.cancel();
     return { html: '', finalUrl: fetched.finalUrl, outcome: fetched.reason };
   }
-  const text = await fetched.response.text();
+  const reader = fetched.response.body?.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  if (reader) {
+    try {
+      while (text.length < 512_000) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+      text += decoder.decode();
+    } finally { await reader.cancel(); }
+  }
   return { html: text.slice(0, 512_000), finalUrl: fetched.finalUrl, outcome: fetched.reason + (fetched.finalUrl.includes('/accounts/login') ? ':login' : '') };
 }
 
@@ -695,7 +707,7 @@ export function pickBestExternalApplyUrl(text?: string | null, sourceUrl?: strin
   return bestScore >= 0 ? bestUrl : '';
 }
 
-function extractAnchorLinks(html: string, baseUrl: string): Array<{ url: string; label: string }> {
+export function extractAnchorLinks(html: string, baseUrl: string): Array<{ url: string; label: string }> {
   const seen = new Set<string>();
   const links: Array<{ url: string; label: string }> = [];
   for (const m of html.matchAll(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]*?)<\/a>/gi)) {
@@ -799,22 +811,19 @@ export async function searchApplyUrlCandidates(company: string, role: string, lo
   const seen = new Set<string>();
   const out: ApplySearchCandidate[] = [];
 
-  for (const q of queries) {
-    if (out.length >= 6) break;
+  const results = await Promise.all(queries.map(async q => {
     const searchUrl = 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q);
     try {
-      const { html } = await fetchPageHtml(searchUrl, fetchUserAgents[2]);
-      if (!html) continue;
-      for (const item of parseDuckDuckGoResults(html, searchUrl)) {
-        const normKey = normalizeComparableUrl(item.url);
-        if (seen.has(normKey)) continue;
-        seen.add(normKey);
-        out.push(item);
-        if (out.length >= 8) break;
-      }
-    } catch {
-      /* DuckDuckGo search failed; leave candidate list with whatever was collected */
-    }
+      const { html } = await fetchPageHtml(searchUrl);
+      return parseDuckDuckGoResults(html, searchUrl);
+    } catch { return []; }
+  }));
+  for (const item of results.flat()) {
+    const normKey = normalizeComparableUrl(item.url);
+    if (seen.has(normKey)) continue;
+    seen.add(normKey);
+    out.push(item);
+    if (out.length >= 8) break;
   }
   return out;
 }
@@ -977,11 +986,14 @@ export function fallbackLeadFromSource(sourceText?: string, sourceUrl?: string, 
   const isIg = Boolean(sourceUrl && /(^|\.)instagram\.com$/i.test(new URL(sourceUrl).hostname));
 
   const companyMatch =
+    sourceText?.match(/(?:^|\n)\s*(?:company|employer|organization)\s*[:\-]\s*([^\n|,;]{2,90})/i)?.[1]?.trim() ||
+    clean.match(/\b([A-Z][\w&.-]+(?: [A-Z][\w&.-]+){0,3}) (?:is )?hiring\b/)?.[1] ||
     clean.match(/\b(?:at|@|join)\s+([A-Z][A-Za-z0-9&.\- ]{1,40})(?=[,.;!|\n]|$|\s+(?:is|for|in|as)\b)/)?.[1]?.trim() ||
     clean.match(/^([A-Z][A-Za-z0-9&.\- ]{1,40})\s+is\s+hiring\b/i)?.[1]?.trim() ||
     clean.match(/^([^:]+?)\s+on\s+Instagram\b/i)?.[1]?.trim();
 
   const roleMatch =
+    sourceText?.match(/(?:^|\n)\s*(?:role|position|job title)\s*[:\-]\s*([^\n|,;]{2,100})/i)?.[1]?.trim() ||
     clean.match(/\b(?:hiring|looking for|seeking|role\s*:|position\s*:)\s+(?:a|an)?\s*([A-Za-z0-9/+.\- ]{3,65}?)(?=[,.;!|\n]|$|\s+(?:at|in|with|for)\b)/i)?.[1]?.trim();
 
   const email = clean.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] || '';

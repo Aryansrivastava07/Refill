@@ -334,7 +334,7 @@ export function Capture({ saved, onAsyncTask, shared, cancel, expectedUserId }: 
       return
     }
     await saved(res)
-  }}><p>Gemini reads a public post, pasted caption, or uploaded clip. Reels extract asynchronously in the background.</p><label>Reel or job URL<input name="url" type="url" defaultValue={shared?.url} maxLength={4096}/></label><label>Caption or job description<textarea name="text" defaultValue={shared?.text} rows={4} maxLength={100000}/></label><label>MP4 clip · up to 4 MB<input name="file" type="file" accept="video/mp4,.mp4"/></label>
+  }}><p>Refill reads your post or clip and searches for the matching job page, application deadline and requirements.</p><label>Reel or job URL<input name="url" type="url" defaultValue={shared?.url} maxLength={4096}/></label><label>Caption or job description<textarea name="text" defaultValue={shared?.text} rows={4} maxLength={100000}/></label><label>MP4 clip · up to 4 MB<input name="file" type="file" accept="video/mp4,.mp4"/></label>
     {shared && <button type="button" onClick={cancel}>Discard share</button>}
   </TaskForm>
 }
@@ -404,7 +404,7 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
         if (res.status === 'COMPLETED') {
           setExtractingTask('')
           setLeads(await request<Lead[]>(leadsPath))
-          showToast('Reel extracted and added to your leads.', 'success')
+          showToast('Reel processed. Check Social leads or Missed for closed roles.', 'success')
         } else if (res.status === 'FAILED') {
           setExtractingTask('')
           showToast(res.errorMessage || 'Reel extraction failed.', 'error')
@@ -530,14 +530,14 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
             <Capture shared={shared} expectedUserId={account?.id} cancel={closeCapture} onAsyncTask={taskId => {
               closeCapture()
               setExtractingTask(taskId)
-              showToast('Queued Reel for background extraction…', 'info')
+              showToast('Searching for the original job listing…', 'info')
             }} saved={async res => {
               closeCapture()
               showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success')
               setLeads(await request(leadsPath))
             }}/>
           </Dialog>}
-        {extractingTask && <div className="loader-banner" role="status"><Loader2 size={16} className="spin" /><span>Extracting Reel details in the background…</span></div>}
+        {extractingTask && <div className="loader-banner" role="status"><Loader2 size={16} className="spin" /><span>Reading the reel and checking job listings…</span></div>}
         <motion.div
           key={tab}
           initial={{ opacity: 0, y: 8 }}

@@ -19,6 +19,7 @@ from bs4 import BeautifulSoup
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from worker.db import WorkerDB
+from worker.crawlers.shared_jobs import lookup_shared_job, public_page, stated_deadline
 from worker.models import CanonicalJob, EnrichedJobMetadata, RawJobPost
 from worker.pipeline.dedup import city_bucket, compute_dedup_hash, compute_dedupe_key
 from worker.pipeline.deterministic_parser import clean_apply_url, deterministic_parse, extract_canonical_skills
@@ -91,16 +92,17 @@ def _crawl_external_caption_links(text: str) -> str:
             continue
         seen.add(cleaned)
         try:
-            res = httpx.get(cleaned, timeout=8.0, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
-            if res.status_code == 200:
-                soup = BeautifulSoup(res.text[:250_000], "lxml")
+            fetched = public_page(cleaned)
+            if fetched:
+                final, html = fetched
+                soup = BeautifulSoup(html[:250_000], "lxml")
                 links = [
                     f"- {a.get_text(' ', strip=True)[:80] or 'Link'}: {_unwrap_bio_redirect(str(a['href']))}"
                     for a in soup.select("a[href]")
                     if str(a["href"]).startswith(("http://", "https://"))
                 ][:12]
                 body = soup.get_text(" ", strip=True)[:1500]
-                snippets.append(f"Linked page ({res.url}):\n{body}\n" + "\n".join(links))
+                snippets.append(f"Linked page ({final}):\n{body}\n" + "\n".join(links))
         except Exception:
             pass
         if len(snippets) >= 2:
@@ -181,32 +183,6 @@ def _extract_gemini_multimodal(api_key: str, text_prompt: str, media_bytes: byte
     return None
 
 
-def _search_apply_fallback(company: str, role: str) -> str:
-    if not company or not role or company.lower() in ("instagram reel", "forwarded clip", "employer"):
-        return ""
-    q = f'"{company}" "{role}" careers OR apply OR jobs'
-    try:
-        res = httpx.get(
-            "https://html.duckduckgo.com/html/",
-            params={"q": q},
-            timeout=8.0,
-            headers={"User-Agent": "Mozilla/5.0"},
-        )
-        if res.status_code != 200:
-            return ""
-        soup = BeautifulSoup(res.text, "lxml")
-        for a in soup.select("a.result__a[href]"):
-            href = str(a["href"])
-            if "uddg=" in href:
-                href = parse_qs(urlparse(href).query).get("uddg", [""])[0]
-            cleaned = clean_apply_url(href)
-            if cleaned and any(d in cleaned.lower() for d in ("greenhouse.io", "lever.co", "ashbyhq.com", "careers", "jobs", "apply")):
-                return cleaned
-    except Exception:
-        pass
-    return ""
-
-
 def process_ingestion_task(db: WorkerDB, task: dict[str, Any]) -> str:
     payload = task["payload"]
     user_id = task["user_id"]
@@ -262,11 +238,37 @@ def process_ingestion_task(db: WorkerDB, task: dict[str, Any]) -> str:
     company = (meta.company or det_meta.company or "Instagram Reel")[:120]
     role = (meta.normalized_role or det_meta.normalized_role or "Saved Hiring Reel")[:140]
     apply_url = clean_apply_url(meta.clean_apply_url or det_meta.clean_apply_url or "")
-    if not apply_url:
-        apply_url = _search_apply_fallback(company, role)
+    if company in ("Instagram Reel", "Shared Post"):
+        employer = re.search(r"(?:^|\n)\s*(?:company\s*:\s*)?([\w&. -]{2,75}?)(?: is hiring|\s+hiring|\nrole:)", combined_text, re.I)
+        if employer:
+            company = employer[1].strip()
+    if role in ("Saved Hiring Post", "Saved Hiring Reel"):
+        opening = re.search(r"(?:hiring|role:|position:)\s+(?:an? )?([\w/+ .-]{3,80}?)(?:\s+(?:at|in|for)\b|[,!.\n]|$)", combined_text, re.I)
+        if opening:
+            role = opening[1].strip()
 
-    skills = meta.required_skills or extract_canonical_skills([], combined_text)
     cities = meta.india_cities or det_meta.india_cities
+    listing = lookup_shared_job(company, role, combined_text, apply_url, cities)
+    deadline = stated_deadline(combined_text)
+    skills = meta.required_skills or extract_canonical_skills([], combined_text)
+    if listing:
+        details = deterministic_parse(listing)
+        company = listing.company
+        role = listing.title[:140] if listing.source_channel != "web" else role
+        apply_url = listing.apply_url
+        deadline = listing.deadline or deadline
+        cities = details.india_cities or cities
+        skills = list(dict.fromkeys(details.required_skills + skills))
+        for field in ("min_years_exp", "max_years_exp", "experience_level", "salary_min_lpa", "salary_max_lpa"):
+            value = getattr(details, field)
+            if value is not None:
+                setattr(meta, field, value)
+        if details.work_mode != "UNKNOWN":
+            meta.work_mode = details.work_mode
+        meta.concise_summary = details.concise_summary or meta.concise_summary
+        combined_text = f"{combined_text[:8000]}\n\nVerified listing: {apply_url}\n{listing.description[:16000]}"
+    elif apply_url not in combined_text:
+        apply_url = ""
     bucket = city_bucket(cities, ", ".join(cities) or "India", meta.work_mode)
     dedup_hash = compute_dedup_hash(company, role, bucket)
     dedupe_key = compute_dedupe_key(company, role, canonical_url or apply_url or dedup_hash)
@@ -279,7 +281,7 @@ def process_ingestion_task(db: WorkerDB, task: dict[str, Any]) -> str:
         company=company,
         role=role,
         normalized_role=role,
-        location=", ".join(cities) if cities else "India",
+        location=", ".join(cities) or (listing and listing.location) or "India",
         work_mode=meta.work_mode,
         experience_level=meta.experience_level or "UNKNOWN",
         min_years_exp=meta.min_years_exp,
@@ -288,7 +290,11 @@ def process_ingestion_task(db: WorkerDB, task: dict[str, Any]) -> str:
         salary_max_lpa=meta.salary_max_lpa,
         skills=skills,
         summary=meta.concise_summary or combined_text[:320],
-        raw_source_text=combined_text[:8000],
+        raw_source_text=combined_text[:25000],
+        deadline=deadline,
+        compensation=listing.compensation if listing else None,
+        eligibility=listing.eligibility if listing else None,
+        posted_at=listing.posted_at if listing else None,
         apply_url=apply_url,
         source_url=canonical_url or None,
         is_india_eligible=meta.is_india_eligible,
