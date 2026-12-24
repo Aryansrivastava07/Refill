@@ -1,6 +1,11 @@
 # Dependencies
 node_modules/
 .pnpm-store/
+worker/.venv/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
 
 # Build outputs
 dist/
@@ -24,3 +29,5 @@ Thumbs.db
 .vscode/
 .idea/
 .neon
+
+.worktrees/

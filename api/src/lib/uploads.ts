@@ -52,3 +52,20 @@ export function reelPart(file: Upload): Part {
   if (!file.name.toLowerCase().endsWith('.mp4') || data.subarray(4, 8).toString() !== 'ftyp') throw new HttpError(422, 'Choose an MP4 clip or paste its caption.');
   return { inlineData: { mimeType: 'video/mp4', data: file.base64 } };
 }
+export function mediaPart(file: Upload): Part {
+  const data = bytes(file);
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.mp4') && data.subarray(4, 8).toString() === 'ftyp') {
+    return { inlineData: { mimeType: 'video/mp4', data: file.base64 } };
+  }
+  if ((lower.endsWith('.jpg') || lower.endsWith('.jpeg')) && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
+    return { inlineData: { mimeType: 'image/jpeg', data: file.base64 } };
+  }
+  if (lower.endsWith('.png') && data.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) {
+    return { inlineData: { mimeType: 'image/png', data: file.base64 } };
+  }
+  if (lower.endsWith('.webp') && data.subarray(0, 4).toString() === 'RIFF' && data.subarray(8, 12).toString() === 'WEBP') {
+    return { inlineData: { mimeType: 'image/webp', data: file.base64 } };
+  }
+  throw new HttpError(422, 'Choose an MP4 clip, image screenshot, or paste the caption.');
+}

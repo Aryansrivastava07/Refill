@@ -31,7 +31,7 @@ const csvList = (defaultValue: string) =>
 const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  DATABASE_URL: z.string().min(1).default('postgresql://postgres:postgres@localhost:5432/refill?schema=public'),
+  DATABASE_URL: z.string().optional(),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   JWT_SECRET: z.string().min(16).default('dev-jwt-secret-change-in-production-0000'),
   ENCRYPTION_KEY: z
@@ -40,8 +40,17 @@ const envSchema = z.object({
     .default('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'),
   CRON_SECRET: z.string().min(8).default('dev-cron-secret-change-me'),
   SESSION_CROSS_SITE: boolFlag(false),
-  GEMINI_MODEL: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('gemini-3.5-flash'),
+  GEMINI_MODEL: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('gemini-3.5-flash-lite'),
   GEMINI_API_KEY: z.string().optional().default(''),
+  // Secondary lightweight free LLM fallback (when Gemini fails or quota/location is rejected)
+  GROQ_API_KEY: z.string().optional().default(''),
+  GROQ_MODEL: z.string().regex(/^[a-zA-Z0-9._:/-]+$/).default('llama-3.1-8b-instant'),
+  OPENROUTER_API_KEY: z.string().optional().default(''),
+  OPENROUTER_MODEL: z.string().regex(/^[a-zA-Z0-9._:/-]+$/).default('meta-llama/llama-3.1-8b-instruct:free'),
+  FALLBACK_LLM_URL: z.string().optional().default(''),
+  FALLBACK_LLM_API_KEY: z.string().optional().default(''),
+  FALLBACK_LLM_MODEL: z.string().optional().default(''),
+  ENABLE_FREE_POLLINATIONS_FALLBACK: boolFlag(true),
 
   // Backend-only source feature flags (never exposed as internal debug notes in UI)
   ENABLE_GREENHOUSE: boolFlag(true),
@@ -49,6 +58,14 @@ const envSchema = z.object({
   ENABLE_ASHBY: boolFlag(true),
   ENABLE_HIMALAYAS: boolFlag(true),
   ENABLE_REMOTIVE: boolFlag(true),
+  ENABLE_NAUKRI: boolFlag(true),
+  ENABLE_INDEED: boolFlag(true),
+  ENABLE_UNSTOP: boolFlag(true),
+  ENABLE_INTERNSHALA: boolFlag(true),
+  ENABLE_TIMESJOBS: boolFlag(true),
+  ENABLE_JOBICY: boolFlag(true),
+  INDIA_PREFERENCE_RATIO: z.coerce.number().min(0.5).max(1).default(0.9),
+  INDIA_JOB_QUERIES: csvList('software engineer,react developer,backend developer,full stack developer,data analyst'),
   GREENHOUSE_SLUGS: csvList('groww,gitlab'),
   LEVER_SLUGS: csvList('meesho'),
   ASHBY_SLUGS: csvList('linear,perplexity'),
@@ -56,6 +73,17 @@ const envSchema = z.object({
   TELEGRAM_BOT_USERNAME: z.string().regex(/^[a-zA-Z0-9_]*$/).default(''),
   TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional().default(''),
+  TELEGRAM_WEBHOOK_URL: z.string().optional().default(''),
+  RENDER_EXTERNAL_URL: z.string().optional().default(''),
+  TELEGRAM_POLLING: z
+    .string()
+    .optional()
+    .transform((val) => {
+      if (val === undefined || val === '') return undefined;
+      return val.toLowerCase() === 'true' || val === '1';
+    }),
+  INSTAGRAM_SESSION_ID: z.string().optional().default(''),
+  KEEP_ALIVE_ENABLED: boolFlag(true),
 });
 
 export const env = envSchema.parse(process.env);

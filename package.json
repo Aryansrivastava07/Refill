@@ -13,8 +13,10 @@
     "worker": "npm --workspace=api run worker",
     "build": "npm --workspace=api run build && npm --workspace=web run build",
     "typecheck": "npm --workspace=api run typecheck && npm --workspace=web run typecheck",
-    "db:generate": "npm --workspace=api run db:generate",
-    "db:push": "npm --workspace=api run db:push"
+    "db:generate": "prisma generate --schema api/prisma/schema.prisma",
+    "db:push": "prisma db push --schema api/prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema api/prisma/schema.prisma",
+    "db:deploy": "prisma migrate deploy --schema api/prisma/schema.prisma"
   },
   "dependencies": {
     "@neon/config": "^1.14.17",

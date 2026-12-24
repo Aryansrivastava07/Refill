@@ -5,6 +5,7 @@ import rateLimit from 'express-rate-limit';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
+import { decryptSecret } from '../lib/crypto.js';
 import { env } from '../config/env.js';
 import { HttpError, handle } from '../middleware/errorHandler.js';
 
@@ -27,12 +28,32 @@ export const requireUser = handle(async (req, res, next) => {
   res.locals.user = session.user;
   next();
 });
+export async function optionalGeminiKey(req: Request) {
+  try {
+    const key = tokenHash(req);
+    if (key) {
+      const session = await prisma.session.findUnique({
+        where: { tokenHash: key },
+        select: { expiresAt: true, user: { select: { geminiApiKeyEnc: true } } },
+      });
+      if (session && session.expiresAt > new Date() && session.user.geminiApiKeyEnc) {
+        return decryptSecret(session.user.geminiApiKeyEnc);
+      }
+    }
+  } catch (err) {
+    console.warn('[auth:optionalGeminiKey]', err instanceof Error ? err.message : 'Unable to read session key');
+  }
+  return env.GEMINI_API_KEY.trim();
+}
 function newSession() {
   const token = randomBytes(32).toString('hex');
   return { token, record: { tokenHash: hash(token), expiresAt: new Date(Date.now() + lifetime) } };
 }
-function sendSession(res: Response, token: string, user: unknown) {
-  res.cookie(cookie, token, { ...cookieOptions, maxAge: lifetime }).json(user);
+function withCapabilities<T extends Record<string, unknown>>(user: T) {
+  return { ...user, serverAi: Boolean(env.GEMINI_API_KEY.trim()) };
+}
+function sendSession(res: Response, token: string, user: Record<string, unknown>) {
+  res.cookie(cookie, token, { ...cookieOptions, maxAge: lifetime }).json(withCapabilities(user));
 }
 export const auth = Router();
 auth.post('/register', authLimit, handle(async (req, res) => {
@@ -60,7 +81,7 @@ auth.post('/login', authLimit, handle(async (req, res) => {
   const { passwordHash: _, ...safeUser } = user;
   sendSession(res, session.token, safeUser);
 }));
-auth.get('/me', requireUser, (_req, res) => { res.json(res.locals.user); });
+auth.get('/me', requireUser, (_req, res) => { res.json(withCapabilities(res.locals.user)); });
 auth.post('/logout', handle(async (req, res) => {
   const key = tokenHash(req);
   if (key) await prisma.session.deleteMany({ where: { tokenHash: key } });

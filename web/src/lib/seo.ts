@@ -31,6 +31,11 @@ const ROUTE_SEO: Record<string, RouteSeo> = {
     description: 'Explore parsed Instagram Reels and curated ATS leads inside the Refill guest demo.',
     robots: PRIVATE_ROBOTS,
   },
+  applied: {
+    title: 'Applied Jobs — Refill',
+    description: 'Review jobs you have marked as applied and track outreach follow-ups inside Refill.',
+    robots: PRIVATE_ROBOTS,
+  },
   profile: {
     title: 'Demo Candidate Profile & Resume — Refill',
     description: 'Preview a structured candidate profile parsed from a sample resume in Refill.',

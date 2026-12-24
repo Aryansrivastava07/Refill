@@ -1,0 +1,346 @@
+export type CvLayout = 'classic' | 'acm' | 'modern'
+
+export type CvItem = {
+  heading: string
+  subheading: string
+  dateOrMeta: string
+  location: string
+  bullets: string[]
+}
+
+export type CvSection = {
+  title: string
+  items: CvItem[]
+}
+
+export type CvSkillGroup = {
+  label: string
+  skills: string[]
+}
+
+export type StructuredCv = {
+  fullName: string
+  headline: string
+  contactLine: string[]
+  summary: string
+  skillGroups: CvSkillGroup[]
+  sections: CvSection[]
+}
+
+export const cvLayouts: Array<{ id: CvLayout; label: string; note: string }> = [
+  { id: 'classic', label: 'Classic LaTeX', note: 'Single-column ATS & Jake’s Resume style' },
+  { id: 'acm', label: 'ACM Engineering', note: 'Crisp serif academic & systems CV' },
+  { id: 'modern', label: 'Modern Clean', note: 'Sans-serif with subtle green accents' },
+]
+
+export function escapeLatex(value: string): string {
+  return value
+    .replace(/\\/g, '\\textbackslash{}')
+    .replace(/([&%$#_{}])/g, '\\$1')
+    .replace(/~/g, '\\textasciitilde{}')
+    .replace(/\^/g, '\\textasciicircum{}')
+    .replace(/[–—]/g, '--')
+}
+
+const placeholderValue = /^(?:unknown|unspecified|n\/?a|none|null|not\s+(?:specified|provided|disclosed|available))$/i
+
+function cleanText(value: string): string {
+  const trimmed = value.trim()
+  return placeholderValue.test(trimmed) ? '' : trimmed
+}
+
+export function sanitizeStructuredCv(cv: StructuredCv): StructuredCv {
+  return {
+    fullName: cleanText(cv.fullName),
+    headline: cleanText(cv.headline),
+    contactLine: cv.contactLine.map(cleanText).filter(Boolean),
+    summary: cleanText(cv.summary),
+    skillGroups: cv.skillGroups
+      .map(g => ({ label: cleanText(g.label), skills: g.skills.map(cleanText).filter(Boolean) }))
+      .filter(g => g.label && g.skills.length > 0),
+    sections: cv.sections
+      .map(s => ({
+        title: cleanText(s.title),
+        items: s.items
+          .map(it => ({
+            heading: cleanText(it.heading),
+            subheading: cleanText(it.subheading),
+            dateOrMeta: cleanText(it.dateOrMeta),
+            location: cleanText(it.location),
+            bullets: it.bullets.map(cleanText).filter(Boolean),
+          }))
+          .filter(it => it.heading || it.subheading || it.dateOrMeta || it.location || it.bullets.length > 0),
+      }))
+      .filter(s => s.title && s.items.length > 0),
+  }
+}
+
+export function parsePlainCv(plainText: string, base?: StructuredCv | null): StructuredCv {
+  const lines = plainText.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+  const fullName = base?.fullName || lines[0] || 'Candidate Resume'
+  const contactLine = base?.contactLine?.length ? base.contactLine : []
+  const sections: CvSection[] = []
+  let current: CvSection | null = null
+  let currentItem: CvItem | null = null
+
+  const startIndex = !base?.fullName && lines.length ? 1 : 0
+  for (let i = startIndex; i < lines.length; i++) {
+    const line = lines[i]
+    if (i === 1 && !contactLine.length && (/@|https?:\/\/|\+?\d[\d\s-]{6,}/.test(line) || line.includes('|') || line.includes('·'))) {
+      contactLine.push(...line.split(/[|·]/).map(s => s.trim()).filter(Boolean))
+      continue
+    }
+    const isBullet = /^[•\-*]\s+/.test(line)
+    const isHeading =
+      !isBullet &&
+      line.length <= 48 &&
+      (/^[A-Z][A-Z\s&/]+$/.test(line) || /^(?:Summary|Profile|Skills|Technical Skills|Experience|Work Experience|Projects|Education|Certifications|Publications|Awards)$/i.test(line.replace(/:$/, '')))
+
+    if (isHeading) {
+      current = { title: line.replace(/:$/, ''), items: [] }
+      sections.push(current)
+      currentItem = null
+      continue
+    }
+    if (!current) {
+      current = { title: 'Profile', items: [] }
+      sections.push(current)
+    }
+    if (isBullet) {
+      if (!currentItem) {
+        currentItem = { heading: '', subheading: '', dateOrMeta: '', location: '', bullets: [] }
+        current.items.push(currentItem)
+      }
+      currentItem.bullets.push(line.replace(/^[•\-*]\s+/, '').trim())
+    } else {
+      const [left, right] = line.split(/\s+[|—–]\s+(?=\S+$)/)
+      currentItem = { heading: left || line, subheading: '', dateOrMeta: right || '', location: '', bullets: [] }
+      current.items.push(currentItem)
+    }
+  }
+
+  return sanitizeStructuredCv({
+    fullName,
+    headline: base?.headline || '',
+    contactLine,
+    summary: base?.summary || '',
+    skillGroups: base?.skillGroups || [],
+    sections: sections.length ? sections : base?.sections || [],
+  })
+}
+
+export function buildLatex(cv: StructuredCv, layout: CvLayout): string {
+  const isAcm = layout === 'acm'
+  const isModern = layout === 'modern'
+  const accentDef = isModern
+    ? '\\definecolor{accent}{HTML}{254D39}\n'
+    : isAcm
+      ? '\\definecolor{accent}{HTML}{1B2A4A}\n'
+      : '\\definecolor{accent}{HTML}{111111}\n'
+
+  const lines: string[] = [
+    '% Generated by Refill — compile with pdflatex (Overleaf or TeX Live)',
+    `\\documentclass[letterpaper,${isAcm ? '10pt' : '10.5pt'}]{article}`,
+    '\\usepackage[empty]{fullpage}',
+    '\\usepackage{titlesec}',
+    '\\usepackage{enumitem}',
+    '\\usepackage[hidelinks]{hyperref}',
+    '\\usepackage{tabularx}',
+    '\\usepackage{xcolor}',
+    isModern ? '\\usepackage[sfdefault]{inter}' : isAcm ? '\\usepackage{mathptmx}' : '\\usepackage{lmodern}',
+    '\\usepackage[T1]{fontenc}',
+    '',
+    accentDef.trim(),
+    '\\addtolength{\\oddsidemargin}{-0.55in}',
+    '\\addtolength{\\evensidemargin}{-0.55in}',
+    '\\addtolength{\\textwidth}{1.1in}',
+    '\\addtolength{\\topmargin}{-0.6in}',
+    '\\addtolength{\\textheight}{1.2in}',
+    '\\urlstyle{same}',
+    '\\raggedbottom',
+    '\\raggedright',
+    '\\setlength{\\tabcolsep}{0in}',
+    '',
+    '\\titleformat{\\section}{\\vspace{-4pt}\\scshape\\raggedright\\large\\bfseries\\color{accent}}{}{0em}{}[\\color{accent}\\titlerule\\vspace{-5pt}]',
+    '',
+    '\\newcommand{\\resumeItem}[1]{\\item\\small{#1 \\vspace{-2pt}}}',
+    '\\newcommand{\\resumeSubheading}[4]{%',
+    '  \\vspace{-2pt}\\item',
+    '  \\begin{tabular*}{0.99\\textwidth}[t]{l@{\\extracolsep{\\fill}}r}',
+    '    \\textbf{#1} & \\small{#2} \\\\',
+    '    \\textit{\\small #3} & \\textit{\\small #4} \\\\',
+    '  \\end{tabular*}\\vspace{-6pt}',
+    '}',
+    '\\newcommand{\\resumeSubHeadingListStart}{\\begin{itemize}[leftmargin=0in, label={}]}',
+    '\\newcommand{\\resumeSubHeadingListEnd}{\\end{itemize}}',
+    '\\newcommand{\\resumeItemListStart}{\\begin{itemize}[leftmargin=0.18in]}',
+    '\\newcommand{\\resumeItemListEnd}{\\end{itemize}\\vspace{-4pt}}',
+    '',
+    '\\begin{document}',
+    '',
+    isModern ? '\\begin{flushleft}' : '\\begin{center}',
+    ...(cv.fullName ? [`  {\\Huge\\scshape\\bfseries\\color{accent} ${escapeLatex(cv.fullName)}} \\\\ \\vspace{3pt}`] : []),
+  ]
+
+  if (cv.headline) {
+    lines.push(`  {\\small\\textit{${escapeLatex(cv.headline)}}} \\\\ \\vspace{2pt}`)
+  }
+  if (cv.contactLine.length) {
+    lines.push(`  \\small ${cv.contactLine.map(escapeLatex).join(' \\textbar\\ ')}`)
+  }
+  lines.push(isModern ? '\\end{flushleft}' : '\\end{center}', '')
+
+  if (cv.summary) {
+    lines.push('\\section{Summary}', `\\small{${escapeLatex(cv.summary)}}`, '')
+  }
+
+  if (cv.skillGroups.length) {
+    lines.push('\\section{Technical Skills}', '\\begin{itemize}[leftmargin=0.12in, label={}]', '  \\small{\\item{')
+    cv.skillGroups.forEach((group, idx) => {
+      const sep = idx < cv.skillGroups.length - 1 ? ' \\\\' : ''
+      lines.push(`    \\textbf{${escapeLatex(group.label)}:} ${group.skills.map(escapeLatex).join(', ')}${sep}`)
+    })
+    lines.push('  }}', '\\end{itemize}', '')
+  }
+
+  for (const section of cv.sections) {
+    if (!section.items.length) continue
+    lines.push(`\\section{${escapeLatex(section.title)}}`, '\\resumeSubHeadingListStart')
+    for (const item of section.items) {
+      if (item.heading || item.subheading || item.dateOrMeta || item.location) {
+        lines.push(
+          `  \\resumeSubheading{${escapeLatex(item.heading || item.subheading)}}{${escapeLatex(item.dateOrMeta)}}{${escapeLatex(item.heading ? item.subheading : '')}}{${escapeLatex(item.location)}}`,
+        )
+      }
+      if (item.bullets.length) {
+        lines.push('  \\resumeItemListStart')
+        for (const bullet of item.bullets) {
+          lines.push(`    \\resumeItem{${escapeLatex(bullet)}}`)
+        }
+        lines.push('  \\resumeItemListEnd')
+      }
+    }
+    lines.push('\\resumeSubHeadingListEnd', '')
+  }
+
+  lines.push('\\end{document}', '')
+  return lines.join('\n')
+}
+
+export const printLayoutCss = `
+  @page { size: A4; margin: 12mm 14mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #161817; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cv-sheet { max-width: 780px; margin: 0 auto; padding: 8px 4px; color: #161817; }
+  .cv-sheet.layout-classic { font-family: Georgia, "Times New Roman", serif; font-size: 10.5pt; line-height: 1.4; }
+  .cv-sheet.layout-acm { font-family: "Times New Roman", Georgia, serif; font-size: 10pt; line-height: 1.36; }
+  .cv-sheet.layout-modern { font-family: Inter, "Segoe UI", Arial, sans-serif; font-size: 10pt; line-height: 1.45; }
+
+  .cv-header { margin-bottom: 12px; }
+  .layout-classic .cv-header, .layout-acm .cv-header { text-align: center; }
+  .layout-modern .cv-header { text-align: left; border-left: 3.5px solid #254d39; padding-left: 12px; }
+  .cv-header h1 { margin: 0 0 3px; font-size: 20pt; font-weight: 700; letter-spacing: -0.02em; color: #111; }
+  .layout-acm .cv-header h1 { font-variant: small-caps; font-size: 19pt; letter-spacing: 0.02em; }
+  .layout-modern .cv-header h1 { color: #192b24; font-size: 21pt; }
+  .cv-headline { margin: 0 0 4px; font-size: 10pt; font-style: italic; color: #434a46; }
+  .cv-contact { font-size: 9.2pt; color: #37413c; display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: center; }
+  .layout-modern .cv-contact { justify-content: flex-start; }
+  .cv-contact span + span::before { content: "·"; margin-right: 10px; color: #7f8c85; }
+
+  .cv-section { margin-top: 11px; }
+  .cv-section h2 {
+    margin: 0 0 6px;
+    font-size: 10.5pt;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding-bottom: 2px;
+    border-bottom: 1px solid #222;
+    color: #111;
+    break-after: avoid;
+  }
+  .layout-acm .cv-section h2 { border-bottom-color: #1b2a4a; color: #1b2a4a; font-variant: small-caps; }
+  .layout-modern .cv-section h2 { border-bottom: 1.5px solid #254d39; color: #254d39; letter-spacing: 0.07em; font-size: 9.5pt; }
+
+  .cv-summary { margin: 0; color: #242926; }
+  .cv-skills-list { display: grid; gap: 3px; }
+  .cv-skill-row { margin: 0; }
+  .cv-skill-row strong { color: #111; }
+
+  .cv-entry { margin-bottom: 8px; break-inside: avoid; }
+  .cv-entry-top, .cv-entry-sub { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .cv-entry-top strong { font-size: 10.4pt; color: #111; }
+  .cv-entry-date { font-size: 9.3pt; color: #363d39; white-space: nowrap; }
+  .cv-entry-sub { font-size: 9.5pt; font-style: italic; color: #424a46; margin-top: 1px; }
+  .cv-bullets { margin: 3px 0 0; padding-left: 17px; }
+  .cv-bullets li { margin: 1.5px 0; color: #202522; }
+`
+
+export function appendCvNodes(parent: HTMLElement, cv: StructuredCv, layout: CvLayout) {
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) => {
+    const node = parent.ownerDocument.createElement(tag)
+    if (className) node.className = className
+    if (text !== undefined) node.textContent = text
+    return node
+  }
+
+  const sheet = el('div', `cv-sheet layout-${layout}`)
+  const header = el('header', 'cv-header')
+  if (cv.fullName) header.append(el('h1', undefined, cv.fullName))
+  if (cv.headline) header.append(el('p', 'cv-headline', cv.headline))
+  if (cv.contactLine.length) {
+    const contact = el('div', 'cv-contact')
+    for (const item of cv.contactLine) contact.append(el('span', undefined, item))
+    header.append(contact)
+  }
+  sheet.append(header)
+
+  if (cv.summary) {
+    const sec = el('section', 'cv-section')
+    sec.append(el('h2', undefined, 'Summary'), el('p', 'cv-summary', cv.summary))
+    sheet.append(sec)
+  }
+
+  if (cv.skillGroups.length) {
+    const sec = el('section', 'cv-section')
+    sec.append(el('h2', undefined, 'Technical Skills'))
+    const list = el('div', 'cv-skills-list')
+    for (const group of cv.skillGroups) {
+      const row = el('p', 'cv-skill-row')
+      row.append(el('strong', undefined, group.label + ': '), parent.ownerDocument.createTextNode(group.skills.join(', ')))
+      list.append(row)
+    }
+    sec.append(list)
+    sheet.append(sec)
+  }
+
+  for (const section of cv.sections) {
+    if (!section.items.length) continue
+    const sec = el('section', 'cv-section')
+    sec.append(el('h2', undefined, section.title))
+    for (const item of section.items) {
+      const entry = el('div', 'cv-entry')
+      if (item.heading || item.dateOrMeta) {
+        const top = el('div', 'cv-entry-top')
+        top.append(el('strong', undefined, item.heading || item.subheading))
+        if (item.dateOrMeta) top.append(el('span', 'cv-entry-date', item.dateOrMeta))
+        entry.append(top)
+      }
+      if ((item.heading && item.subheading) || item.location) {
+        const sub = el('div', 'cv-entry-sub')
+        sub.append(el('span', undefined, item.heading ? item.subheading : ''))
+        if (item.location) sub.append(el('span', undefined, item.location))
+        entry.append(sub)
+      }
+      if (item.bullets.length) {
+        const ul = el('ul', 'cv-bullets')
+        for (const bullet of item.bullets) ul.append(el('li', undefined, bullet))
+        entry.append(ul)
+      }
+      sec.append(entry)
+    }
+    sheet.append(sec)
+  }
+
+  parent.append(sheet)
+}

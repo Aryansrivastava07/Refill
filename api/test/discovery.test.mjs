@@ -8,6 +8,10 @@ test('deduplication preserves job identifiers and ignores tracking', () => {
   const first = leadKey(' Example Co ', 'UI Engineer', 'https://example.org/jobs?id=1&utm_source=feed#apply');
   assert.equal(first, leadKey('example co', 'UI   Engineer', 'https://example.org/jobs?id=1'));
   assert.notEqual(first, leadKey('Example Co', 'UI Engineer', 'https://example.org/jobs?id=2'));
+  assert.notEqual(
+    leadKey('Example Co', 'UI Engineer', 'urn:tg-video:clip1'),
+    leadKey('Example Co', 'UI Engineer', 'urn:tg-video:clip2'),
+  );
 });
 
 test('Ashby accepts nullable remote metadata and excludes unlisted jobs', async t => {

@@ -1,6 +1,6 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Refill autofill</title>
-<style>body{width:300px;padding:16px;margin:0;color:#193125;background:#f5f8f3;font:15px/1.45 system-ui}h1{font-size:19px}label{display:block}button,input{box-sizing:border-box;width:100%;padding:9px;margin-top:8px;font:inherit}button{cursor:pointer}#fill{background:#254d39;color:white;border:0;border-radius:6px}p{margin:10px 0}</style></head><body>
-<h1>Refill autofill</h1><p>Open a Greenhouse, Lever or Ashby application to fill its empty contact fields.</p>
-<form id="pair"><label>Pairing string from Integrations<input id="connection" type="password" autocomplete="off" required></label><button>Connect profile</button></form>
-<button id="fill" hidden>Fill empty fields</button><button id="disconnect" hidden>Disconnect</button><p role="status" id="status"></p>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Refill application bot</title>
+<style>body{width:310px;padding:16px;margin:0;color:#193125;background:#f5f8f3;font:15px/1.45 system-ui}h1{font-size:18px;margin:0 0 6px}label{display:block;font-size:13px;font-weight:600}button,input{box-sizing:border-box;width:100%;padding:9px;margin-top:8px;font:inherit;border-radius:6px}input{border:1px solid #c5d2c5;background:#fff}button{cursor:pointer;border:1px solid #c5d2c5;background:#fff;font-weight:600}#bot,#fill{background:#254d39;color:#fff;border:0}#bot{background:#1d3e2d}p{margin:8px 0;font-size:13px;color:#41564a}</style></head><body>
+<h1>Refill Application Bot</h1><p>Fill contact fields or open the floating AI bot on job forms to answer questions from your resume.</p>
+<form id="pair"><label>Pairing string from Integrations<input id="connection" type="password" autocomplete="off" required></label><button type="submit">Connect profile</button></form>
+<button id="bot" type="button" hidden>Open floating question bot</button><button id="fill" type="button" hidden>Fill empty contact fields</button><button id="disconnect" type="button" hidden>Disconnect</button><p role="status" id="status"></p>
 <script src="popup.js"></script></body></html>

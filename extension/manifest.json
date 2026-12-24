@@ -1,15 +1,23 @@
 {
   "manifest_version": 3,
-  "name": "Refill ATS Autofill",
-  "version": "2.0.0",
-  "description": "Autofill Greenhouse, Lever, and Ashby job applications using your synced Refill candidate profile. Never auto-submits.",
+  "name": "Refill Application Bot & Autofill",
+  "version": "2.1.0",
+  "description": "Floating AI assistant and ATS autofill for job application forms using your synced Refill resume. Never auto-submits.",
   "permissions": [
     "activeTab",
     "storage"
   ],
+  "host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Refill ATS Autofill"
+    "default_title": "Refill Application Bot"
   },
   "content_scripts": [
     {
@@ -17,7 +25,15 @@
         "https://boards.greenhouse.io/*",
         "https://job-boards.greenhouse.io/*",
         "https://jobs.lever.co/*",
-        "https://jobs.ashbyhq.com/*"
+        "https://jobs.ashbyhq.com/*",
+        "https://*.myworkdayjobs.com/*",
+        "https://www.naukri.com/*",
+        "https://in.indeed.com/*",
+        "https://internshala.com/*",
+        "https://unstop.com/*",
+        "https://wellfound.com/*",
+        "https://docs.google.com/forms/*",
+        "https://forms.gle/*"
       ],
       "js": ["content.js"],
       "run_at": "document_idle"

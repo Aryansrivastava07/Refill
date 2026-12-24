@@ -9,16 +9,16 @@ export function greenhouse(company: string): Board {
 }
 export function lever(company: string): Board {
   return { key: 'lever/' + company, source: 'LEVER', complete: true, async load() {
-    const schema = z.array(z.object({ text: z.string(), applyUrl: z.string(), hostedUrl: z.string(), categories: z.object({ location: z.string().optional() }), workplaceType: z.string().optional(), descriptionPlain: z.string().optional() }));
+    const schema = z.array(z.object({ text: z.string(), applyUrl: z.string(), hostedUrl: z.string(), categories: z.object({ location: z.string().optional() }), salaryRange: z.object({ currency: z.string(), interval: z.string(), min: z.number(), max: z.number() }).nullish().catch(null), salaryDescriptionPlain: z.string().nullish(), workplaceType: z.string().optional(), descriptionPlain: z.string().optional() }));
     const rows = schema.parse(await json('https://api.lever.co/v0/postings/' + encodeURIComponent(company) + '?mode=json'));
-    return rows.map(j => listing.parse({ company, role: j.text, applyUrl: j.applyUrl, sourceUrl: j.hostedUrl, location: j.categories.location || '', remote: j.workplaceType === 'remote', description: j.descriptionPlain }));
+    return rows.map(j => listing.parse({ company, role: j.text, applyUrl: j.applyUrl, sourceUrl: j.hostedUrl, location: j.categories.location || '', remote: j.workplaceType === 'remote', compensation: j.salaryRange ? `Salary ${j.salaryRange.currency} ${j.salaryRange.min}–${j.salaryRange.max} / ${j.salaryRange.interval}` : j.salaryDescriptionPlain, description: j.descriptionPlain }));
   } };
 }
 export function ashby(company: string): Board {
   return { key: 'ashby/' + company, source: 'ASHBY', complete: true, async load() {
-    const schema = z.object({ title: z.string(), jobUrl: z.string(), applyUrl: z.string(), location: z.string(), isListed: z.boolean().nullish(), isRemote: z.boolean().nullish(), descriptionPlain: z.string().optional() });
-    const data = jobsEnvelope(schema).parse(await json('https://api.ashbyhq.com/posting-api/job-board/' + encodeURIComponent(company)));
-    return data.jobs.filter(j => j.isListed !== false).map(j => listing.parse({ company, role: j.title, location: j.location, remote: j.isRemote ?? false, sourceUrl: j.jobUrl, applyUrl: j.applyUrl, description: j.descriptionPlain }));
+    const schema = z.object({ title: z.string(), jobUrl: z.string(), applyUrl: z.string(), location: z.string(), compensation: z.object({ compensationTierSummary: z.string().nullish(), scrapeableCompensationSalarySummary: z.string().nullish() }).nullish(), isListed: z.boolean().nullish(), isRemote: z.boolean().nullish(), descriptionPlain: z.string().optional() });
+    const data = jobsEnvelope(schema).parse(await json('https://api.ashbyhq.com/posting-api/job-board/' + encodeURIComponent(company) + '?includeCompensation=true'));
+    return data.jobs.filter(j => j.isListed !== false).map(j => listing.parse({ company, role: j.title, location: j.location, remote: j.isRemote ?? false, compensation: j.compensation?.compensationTierSummary || j.compensation?.scrapeableCompensationSalarySummary, sourceUrl: j.jobUrl, applyUrl: j.applyUrl, description: j.descriptionPlain }));
   } };
 }
 

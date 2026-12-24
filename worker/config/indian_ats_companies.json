@@ -1,0 +1,23 @@
+{
+  "greenhouse": [
+    "groww", "razorpay", "postman", "browserstack", "stripe", "gitlab", "coinbase",
+    "phonepe", "cred", "chargebee", "freshworks", "clevertap", "hasura", "rubrik",
+    "harness", "confluent", "databricks", "cloudflare", "cockroachlabs", "mongodb",
+    "twilio", "okta", "amplitude", "mixpanel", "pagerduty", "elastic", "elasticco",
+    "fastly", "figma", "dropbox", "reddit", "discord", "duolingo", "airbnb",
+    "robinhood", "affirm", "block", "brex", "chime", "plaid", "benchling",
+    "samsara", "verkada", "anduril", "nuro", "waymo", "cruise", "scaleai",
+    "elevenlabs", "runwayml", "cohere"
+  ],
+  "lever": [
+    "meesho", "atlassian", "swiggy", "plivo", "khatabook", "moengage", "jupiter",
+    "slices", "zetwerk", "udaan", "cars24", "spinny", "acko", "cred-club",
+    "mindtickle", "darwinbox", "whatfix", "yellowai", "observeai", "leenaai",
+    "attentive", "palantir", "binance"
+  ],
+  "ashby": [
+    "linear", "perplexity", "deel", "vercel", "supabase", "anthropic", "notion",
+    "ramp", "vanta", "replit", "cursor", "clay", "retool", "posthog", "raycast",
+    "modal", "pinecone", "together", "fireworks"
+  ]
+}

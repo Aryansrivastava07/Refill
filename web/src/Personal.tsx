@@ -2,14 +2,19 @@ import { Connections } from './Connections'
 import { LiveLeads, type Lead } from './LiveLeads'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, request } from './lib/api'
-import { Bookmark, FileText, Inbox, Plug, UserRound, Plus } from 'lucide-react'
+import { FileText, Loader2, Plus, RefreshCw, Upload, Pencil } from 'lucide-react'
 
+import { WorkspaceNav, tabs } from './WorkspaceNav'
+import { ApplyBotWidget } from './ApplyBotWidget'
+import { CvBuilder } from './CvBuilder'
 import { Dialog } from './Dialog'
+import { showToast } from './Toast'
+import './profile.css'
 
-type Account = { id: string, name: string, email: string, geminiKeyLast4: string | null }
-type Profile = { resumeFileName: string | null, parsedJson: {
+type Account = { serverAi?: boolean, id: string, name: string, email: string, geminiKeyLast4: string | null }
+type Profile = { resumeFileName: string | null, updatedAt: string, parsedJson: {
   fullName: string, skills: string[], projects: string[], targetRoles: string[], email: string, phone: string, location: string,
-  experienceLevel: string, yearsOfExperience: number | null, workModes: string[], linkedinUrl: string, githubUrl: string, portfolioUrl: string,
+  experienceLevel: string, yearsOfExperience: number | null, workModes: string[], linkedinUrl: string, githubUrl: string, portfolioUrl: string, rawResumeText: string,
 } }
 function message(e: unknown) { return e instanceof Error ? e.message : 'Request failed. Try again.' }
 async function upload(file: File) {
@@ -21,7 +26,7 @@ async function upload(file: File) {
     reader.readAsDataURL(file)
   })
 }
-function TaskForm({ submit, label, children, done }: { submit: (form: FormData) => Promise<void>, label: string, children?: ReactNode, done?: string }) {
+function TaskForm({ submit, label, busyLabel = 'Working…', children, done }: { submit: (form: FormData) => Promise<void>, label: string, busyLabel?: string, children?: ReactNode, done?: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState(false)
@@ -30,11 +35,18 @@ function TaskForm({ submit, label, children, done }: { submit: (form: FormData) 
     const form = event.currentTarget
     const data = new FormData(form, (event.nativeEvent as SubmitEvent).submitter)
     setBusy(true); setError(''); setSuccess(false)
-    try { await submit(data); form.reset(); setSuccess(true) }
-    catch (e) { setError(message(e)) }
-    finally { setBusy(false) }
+    try {
+      await submit(data)
+      form.reset()
+      setSuccess(true)
+      if (done) showToast(done, 'success')
+    } catch (e) {
+      const msg = message(e)
+      setError(msg)
+      showToast(msg, 'error')
+    } finally { setBusy(false) }
   }
-  return <form className="account-form" onSubmit={run}><fieldset disabled={busy}>{children}<button className="primary" type="submit">{busy ? 'Working…' : label}</button></fieldset>{error && <p role="alert">{error}</p>}{success && done && <p role="status">{done}</p>}</form>
+  return <form className="account-form" onSubmit={run}><fieldset disabled={busy}>{children}<button className="primary" type="submit">{busy && <Loader2 className="spin"/>}{busy ? busyLabel : label}</button></fieldset>{error && <p role="alert">{error}</p>}{success && done && <p role="status">{done}</p>}</form>
 }
 export function AuthForm({ enter }: { enter: (user: Account) => void }) {
   const [register, setRegister] = useState(false)
@@ -46,95 +58,285 @@ export function AuthForm({ enter }: { enter: (user: Account) => void }) {
       {register && <small>Use at least 12 characters.</small>}
     </TaskForm></>
 }
-const nav = [{ id: 'queue', name: 'Queue', Icon: Inbox }, { id: 'leads', name: 'Leads', Icon: Bookmark }, { id: 'profile', name: 'Profile & Resume', Icon: UserRound }, { id: 'integrations', name: 'Integrations', Icon: Plug }]
-function Resume({ profile, update, savedName, setSavedName }: { profile: Profile | null, update: (profile: Profile) => void, savedName: string | null, setSavedName: (name: string) => void }) {
-  const [editing, setEditing] = useState(false)
-  const p = profile?.parsedJson
-  return <div className="integration-grid"><article className="panel"><FileText/><h2>Your resume</h2>
-    {savedName && <p><a className="textlink" href={(import.meta.env.VITE_API_URL || '') + '/api/workspace/resume/download'}>Download {savedName}</a></p>}
-    <p>Save a copy, or send it to Gemini to replace your candidate profile.</p><TaskForm label="Save and parse resume" done="Resume saved." submit={async data => {
-      const file = data.get('file') as File
-      const text = String(data.get('text'))
-      if (Boolean(file.size) === Boolean(text.trim())) throw Error('Choose one file or paste resume text.')
-      const payload = file.size ? { file: await upload(file) } : { text }
-      if (data.get('action') === 'save') await request('workspace/resume', 'PUT', payload)
-      else update(await request('workspace/profile', 'POST', payload))
-      setSavedName(file.size ? file.name : 'resume.txt')
-    }}><label>PDF, DOCX or TXT · up to 4 MB<input name="file" type="file" accept=".pdf,.docx,.txt"/></label><label>Or paste resume text<textarea name="text" rows={6} maxLength={100000}/></label><button type="submit" name="action" value="save">Save resume only</button></TaskForm></article>
-    <article className="panel"><h2>{p?.fullName || 'Candidate profile'}</h2><button onClick={() => setEditing(true)}>{p ? 'Edit profile' : 'Create profile'}</button>{p && <dl>{Object.entries({
-      Contact: [p.email, p.phone, p.location], Experience: [p.experienceLevel, p.yearsOfExperience == null ? '' : p.yearsOfExperience + ' years'], 'Target roles': p.targetRoles,
-      Skills: p.skills, Projects: p.projects, 'Work preferences': p.workModes, Links: [p.linkedinUrl, p.githubUrl, p.portfolioUrl],
-    }).map(([k, values]) => <div key={k}><dt>{k}</dt><dd>{values.filter(Boolean).join(' · ') || 'Unspecified'}</dd></div>)}</dl>}</article>
-    {editing && <Dialog title="Edit candidate profile" close={() => setEditing(false)}><TaskForm label="Save profile" submit={async data => {
-      const lines = (key: string) => String(data.get(key) || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-      const years = data.get('yearsOfExperience')
-      update(await request('workspace/profile', 'PUT', { ...Object.fromEntries(data), yearsOfExperience: years ? Number(years) : null,
-        skills: lines('skills'), projects: lines('projects'), targetRoles: lines('targetRoles'), workModes: data.getAll('workModes') }))
-      setEditing(false)
-    }}>
-      {([['fullName','Full name'],['email','Email'],['phone','Phone'],['location','Location'],['linkedinUrl','LinkedIn URL'],['githubUrl','GitHub URL'],['portfolioUrl','Portfolio URL']] as const).map(([key,label]) =>
-        <label key={key}>{label}<input name={key} defaultValue={p?.[key] || ''} type={key === 'email' ? 'email' : key.endsWith('Url') ? 'url' : 'text'}/></label>)}
-      <label>Experience level<select name="experienceLevel" defaultValue={p?.experienceLevel || 'UNKNOWN'}>{['UNKNOWN','INTERN','FRESHER','JUNIOR','MID','SENIOR'].map(v => <option key={v}>{v}</option>)}</select></label>
-      <label>Years of experience<input name="yearsOfExperience" type="number" min="0" max="100" step="1" defaultValue={p?.yearsOfExperience ?? ''}/></label>
-      {([['skills','Skills'],['projects','Projects'],['targetRoles','Target roles']] as const).map(([key,label]) =>
-        <label key={key}>{label} (one per line)<textarea name={key} rows={3} defaultValue={p?.[key]?.join('\n') || ''}/></label>)}
-      <fieldset><legend>Work preferences</legend>{['REMOTE','HYBRID','ONSITE','UNKNOWN'].map(mode => <label key={mode}><input type="checkbox" name="workModes" value={mode} defaultChecked={p?.workModes?.includes(mode)}/>{mode}</label>)}</fieldset>
-    </TaskForm></Dialog>}</div>
+function ProfileEditor({ profile, saved, close }: { profile: Profile | null, saved: (value: Profile) => void, close: () => void }) {
+  const p: Profile['parsedJson'] = profile?.parsedJson ?? {
+    fullName: '', email: '', phone: '', location: '', linkedinUrl: '', githubUrl: '', portfolioUrl: '',
+    skills: [], projects: [], targetRoles: [], experienceLevel: 'UNKNOWN', yearsOfExperience: null, workModes: [], rawResumeText: '',
+  }
+  const contactFields = [
+    ['fullName', 'Full name', 'text'], ['email', 'Contact email', 'email'], ['phone', 'Phone', 'tel'],
+    ['location', 'Location', 'text'], ['linkedinUrl', 'LinkedIn URL', 'url'],
+    ['githubUrl', 'GitHub URL', 'url'], ['portfolioUrl', 'Portfolio URL', 'url'],
+  ] as const
+  const lists = [['targetRoles', 'Target roles'], ['skills', 'Skills'], ['projects', 'Projects']] as const
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const form = new FormData(event.currentTarget)
+    const value = (key: string) => String(form.get(key) ?? '').trim()
+    const parsed = { ...p, experienceLevel: value('experienceLevel'), workModes: form.getAll('workModes').map(String),
+      yearsOfExperience: value('yearsOfExperience') === '' ? null : Number(value('yearsOfExperience')),
+      rawResumeText: String(form.get('rawResumeText') ?? '') }
+    for (const [key] of contactFields) parsed[key] = value(key)
+    for (const [key] of lists) {
+      const text = String(form.get(key) ?? '')
+      if (text !== p[key].join('\n')) parsed[key] = [...new Set(text.split('\n').map(line => line.trim()).filter(Boolean))]
+    }
+    setBusy(true)
+    setError('')
+    try {
+      saved(await request<Profile>('workspace/profile', 'PUT', { parsed, updatedAt: profile?.updatedAt ?? null }))
+      close()
+    } catch (err) {
+      setError(message(err))
+      setBusy(false)
+    }
+  }
+  function contactInput([key,label,type]: typeof contactFields[number]) {
+    return <label key={key}>{label}<input name={key} type={type} defaultValue={p[key]}/></label>
+  }
+  return <Dialog title={profile ? "Edit profile & resume" : "Create profile"} close={close} busy={busy}>
+    <form className="profile-edit-form" onSubmit={save}>
+      <div className="profile-edit-scroll">
+        <fieldset disabled={busy} className="profile-edit-fields">
+          <section><h3>Contact details</h3><div className="edit-columns">{contactFields.slice(0, 4).map(contactInput)}</div></section>
+          <section><h3>Job preferences &amp; experience</h3>
+            <div className="edit-columns">
+              <label>Experience level<select name="experienceLevel" defaultValue={p.experienceLevel}>{['UNKNOWN','INTERN','FRESHER','JUNIOR','MID','SENIOR','STAFF'].map(level =>
+                <option key={level} value={level}>{level === 'UNKNOWN' ? 'Unspecified' : level[0] + level.slice(1).toLowerCase()}</option>)}</select></label>
+              <label>Years of experience<input type="number" name="yearsOfExperience" min={0} max={100} step={1} defaultValue={p.yearsOfExperience ?? ''}/></label>
+              <label>Target roles (one per line)<textarea name="targetRoles" rows={3} defaultValue={p.targetRoles.join('\n')}/></label>
+              <fieldset className="edit-modes"><legend>Preferred work modes</legend>
+                {['REMOTE', 'HYBRID', 'ONSITE', 'UNKNOWN'].map(mode =>
+                  <label key={mode}><input type="checkbox" name="workModes" value={mode} defaultChecked={p.workModes.includes(mode)}/>{mode === 'UNKNOWN' ? 'Unspecified' : mode[0] + mode.slice(1).toLowerCase()}</label>)}
+              </fieldset>
+            </div>
+          </section>
+          <section><h3>Skills &amp; projects</h3><div className="edit-columns">
+            {lists.slice(1).map(([key,label]) => <label key={key}>{label} (one per line)<textarea name={key} rows={5} defaultValue={p[key].join('\n')}/></label>)}
+          </div></section>
+          <section><h3>Professional links</h3><div className="edit-links">{contactFields.slice(4).map(contactInput)}</div></section>
+          <section><label>Parsed resume text<textarea name="rawResumeText" rows={7} maxLength={100000} defaultValue={p.rawResumeText}/></label></section>
+        </fieldset>
+      </div>
+      <div className="edit-actions">
+        {error && <p role="alert">{error}</p>}
+        <button type="button" disabled={busy} onClick={close}>Cancel</button>
+        <button type="submit" className="primary" disabled={busy}>{busy && <Loader2 className="spin"/>}{busy ? 'Saving…' : 'Save changes'}</button>
+      </div>
+    </form>
+  </Dialog>
 }
-function Capture({ saved }: { saved: () => Promise<void> }) {
-  return <TaskForm label="Extract and save lead" submit={async data => {
+function Resume({ profile, update, hasKey, savedName, setSavedName }: { savedName: string | null, setSavedName: (name: string) => void, profile: Profile | null, update: (profile: Profile) => void, hasKey: boolean }) {
+  const p = profile?.parsedJson
+  const [editing, setEditing] = useState<Profile | "new" | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const display = (value: string) => value && value !== 'UNKNOWN' ? value : 'Unspecified'
+  const readable = (value: string) => value.charAt(0) + value.slice(1).toLowerCase()
+  const links = [['LinkedIn', p?.linkedinUrl], ['GitHub', p?.githubUrl], ['Portfolio', p?.portfolioUrl]] as const
+  return <div className="resume-page">
+    <section className="panel resume-source" aria-label="Resume file">
+      <div className="resume-heading"><span className="resume-icon"><FileText aria-hidden="true"/></span>
+        <div><h2>Your resume</h2><p>{p ? profile?.resumeFileName || 'Pasted resume' : 'Upload a PDF, DOCX or TXT file, or paste your resume text.'}</p></div>
+      </div>
+      <div className="actions">
+        {savedName && <a className="textlink" href={(import.meta.env.VITE_API_URL || '') + '/api/workspace/resume/download'}>Download {savedName}</a>}
+        <button className="primary" onClick={() => setUploading(true)}><Upload/>{savedName || p ? 'Change resume' : 'Upload resume'}</button>
+        {!p && <button onClick={() => setEditing('new')}><Pencil/>Create profile</button>}
+      </div>
+    </section>
+    {p && <section className="panel candidate-sheet" aria-label="Candidate profile">
+      <div className="candidate-heading"><h2>{p.fullName || 'Candidate profile'}</h2>
+        <div className="actions"><CvBuilder hasKey={hasKey}/><button onClick={() => setEditing(profile)}><Pencil/>Edit profile &amp; resume</button></div></div>
+      <div className="candidate-grid">
+        <section><h3>Contact</h3><dl>{[['Email',p.email],['Phone',p.phone],['Location',p.location]].map(([label,value]) =>
+          <div key={label}><dt>{label}</dt><dd>{display(value)}</dd></div>)}</dl></section>
+        <section><h3>Job preferences &amp; experience</h3><dl>
+          <div><dt>Target roles</dt><dd>{p.targetRoles.join(' · ') || 'Unspecified'}</dd></div>
+          <div><dt>Work mode</dt><dd>{p.workModes.filter(mode => mode !== 'UNKNOWN').map(readable).join(' · ') || 'Unspecified'}</dd></div>
+          <div><dt>Experience</dt><dd>{[p.experienceLevel !== 'UNKNOWN' && readable(p.experienceLevel), p.yearsOfExperience != null && p.yearsOfExperience + (p.yearsOfExperience === 1 ? ' year' : ' years')].filter(Boolean).join(' · ') || 'Unspecified'}</dd></div>
+        </dl></section>
+        <section className="candidate-wide"><h3>Skills</h3>{p.skills.length ? <ul className="skill-list">{p.skills.map((skill,i) => <li key={i}>{skill}</li>)}</ul> : <p>Unspecified</p>}</section>
+        <section><h3>Projects</h3>{p.projects.length ? <ul className="project-list">{p.projects.map((project,i) => <li key={i}>{project}</li>)}</ul> : <p>Unspecified</p>}</section>
+        <section><h3>Professional links</h3><dl>{links.map(([label,url]) => <div key={label}><dt>{label}</dt><dd>{url && /^https?:\/\//i.test(url)
+          ? <a className="textlink" href={url} target="_blank" rel="noreferrer">{url}</a> : 'Unspecified'}</dd></div>)}</dl></section>
+        <details className="candidate-wide"><summary>Parsed resume text</summary><p>{p.rawResumeText || 'Unspecified'}</p></details>
+      </div>
+    </section>}
+    {uploading && <Dialog title={p ? 'Change resume' : 'Upload resume'} close={() => setUploading(false)}>
+      <TaskForm label={hasKey ? "Save and parse resume" : "Save resume"} busyLabel="Saving resume…" submit={async data => {
+        const file = data.get('file') as File
+        const text = String(data.get('text'))
+        if (Boolean(file.size) === Boolean(text.trim())) throw Error('Choose one file or paste resume text.')
+        const payload = file.size ? { file: await upload(file) } : { text }
+        if (!hasKey || data.get('action') === 'save') {
+          await request('workspace/resume', 'PUT', payload)
+          showToast('Resume saved.', 'success')
+        } else {
+          update(await request('workspace/profile', 'POST', payload))
+          showToast('Resume parsed and profile saved.', 'success')
+        }
+        setSavedName(file.size ? file.name : 'resume.txt')
+        setUploading(false)
+      }}><label>PDF, DOCX or TXT · up to 4 MB<input name="file" type="file" accept=".pdf,.docx,.txt"/></label>
+        <label>Or paste resume text<textarea name="text" rows={6} maxLength={100000}/></label>
+        {hasKey && <button type="submit" name="action" value="save">Save resume only</button>}</TaskForm>
+    </Dialog>}
+    {editing && <ProfileEditor profile={editing === 'new' ? null : editing} close={() => setEditing(null)} saved={value => { update(value); showToast('Changes saved and queue matches updated.', 'success') }}/>}
+  </div>
+}
+export function Capture({ saved, onAsyncTask }: {
+  saved: (res: { warning?: string }) => Promise<void>
+  onAsyncTask?: (taskId: string) => void
+}) {
+  return <TaskForm label="Extract and save lead" busyLabel="Saving & extracting…" submit={async data => {
     const url = String(data.get('url')).trim() || undefined
     const text = String(data.get('text')).trim() || undefined
     const file = data.get('file') as File
     if (!url && !text && !file.size) throw Error('Add a link, caption, or video.')
-    await request('workspace/leads', 'POST', { url, text, file: file.size ? await upload(file) : undefined })
-    await saved()
-  }}><p>Gemini reads a public post, pasted caption, or uploaded clip. For private posts, provide the caption or clip.</p><label>Reel or job URL<input name="url" type="url" maxLength={4096}/></label><label>Caption or job description<textarea name="text" rows={4} maxLength={100000}/></label><label>MP4 clip · up to 4 MB<input name="file" type="file" accept="video/mp4,.mp4"/></label></TaskForm>
+    const res = await request<{ id?: string; taskId?: string; status?: string; aiUsed?: boolean; warning?: string }>('workspace/leads', 'POST', { url, text, file: file.size ? await upload(file) : undefined })
+    if (res.taskId && res.status === 'PROCESSING') {
+      onAsyncTask?.(res.taskId)
+      return
+    }
+    await saved(res)
+  }}><p>Gemini reads a public post, pasted caption, or uploaded clip. Reels extract asynchronously in the background.</p><label>Reel or job URL<input name="url" type="url" maxLength={4096}/></label><label>Caption or job description<textarea name="text" rows={4} maxLength={100000}/></label><label>MP4 clip · up to 4 MB<input name="file" type="file" accept="video/mp4,.mp4"/></label></TaskForm>
 }
 function Keys({ account, update }: { account: Account, update: (a: Account) => void }) {
-  return <article className="panel key-panel"><h2>Gemini API key</h2><p>Your key is encrypted on the server with AES-256-GCM. Parsing sends the resume or hiring post you choose to Google Gemini using your key.</p><strong>{account.geminiKeyLast4 ? 'Saved key ending in ' + account.geminiKeyLast4 : 'No key connected'}</strong>
-    <TaskForm label={account.geminiKeyLast4 ? 'Replace key' : 'Save key'} done="Key saved." submit={async data => {
-      const result = await request<Pick<Account, 'geminiKeyLast4'>>('workspace/key', 'PUT', { key: data.get('key') })
-      update({ ...account, ...result })
-    }}><label>Google AI Studio API key<input name="key" type="password" required minLength={16} maxLength={1024} autoComplete="off"/></label></TaskForm>
-    {account.geminiKeyLast4 && <TaskForm label="Remove key" submit={async () => { await request('workspace/key', 'DELETE'); update({ ...account, geminiKeyLast4: null }) }}/>}</article>
+  return <article className="panel key-panel integration-card">
+    <div className="integration-body">
+      <h2>Gemini API key</h2>
+      <p>Your personal key is encrypted on the server with AES-256-GCM and takes precedence over the server <code>GEMINI_API_KEY</code> fallback when set.</p>
+      <p className="integration-status"><strong>{account.geminiKeyLast4 ? 'Using personal key ending in ' + account.geminiKeyLast4 + (account.serverAi ? ' (overrides workspace key)' : '') : account.serverAi ? 'Using workspace Gemini key' : 'No key connected'}</strong></p>
+    </div>
+    <div className="integration-foot">
+      <TaskForm label={account.geminiKeyLast4 ? 'Replace key' : 'Save key'} done="Key saved." submit={async data => {
+        const result = await request<Pick<Account, 'geminiKeyLast4'>>('workspace/key', 'PUT', { key: data.get('key') })
+        update({ ...account, ...result })
+      }}><label>API key<input name="key" type="password" required minLength={16} maxLength={1024} autoComplete="off"/></label></TaskForm>
+      {account.geminiKeyLast4 && <TaskForm label="Remove key" submit={async () => { await request('workspace/key', 'DELETE'); update({ ...account, geminiKeyLast4: null }) }}/>}
+    </div>
+  </article>
+}
+const tabSubtitles: Record<string, string> = {
+  queue: 'Relevant opportunities (50%+ match) ready for your morning review.',
+  leads: 'Curated and captured jobs matching your resume and preferences.',
+  applied: 'Jobs you have marked as applied, kept for follow-ups and interview prep.',
+  social: 'Jobs captured from Telegram, Instagram Reels, LinkedIn, and manual links.',
+  profile: 'Your parsed resume powers match scores, outreach drafts, and tailored CVs.',
+  integrations: 'Connect Telegram, your personal Gemini key, browser extension, and morning digest.',
 }
 export function Personal({ tab }: { tab: string }) {
+  const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning' : tab === 'social' ? 'workspace/leads?view=social' : tab === 'applied' ? 'workspace/leads?view=applied' : 'workspace/leads'
   const [account, setAccount] = useState<Account | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [savedName, setSavedName] = useState<string | null>(null)
   const [leads, setLeads] = useState<Lead[]>([])
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const [capture, setCapture] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [extractingTask, setExtractingTask] = useState('')
+  const hasKey = Boolean(account?.geminiKeyLast4 || account?.serverAi)
+
+  useEffect(() => {
+    if (!extractingTask) return
+    let active = true
+    const poll = async () => {
+      try {
+        const res = await request<{ status: string; resultLeadId?: string | null; errorMessage?: string | null }>('workspace/tasks/' + extractingTask)
+        if (!active) return
+        if (res.status === 'COMPLETED') {
+          setExtractingTask('')
+          setLeads(await request<Lead[]>(leadsPath))
+          showToast('Reel extracted and added to your leads.', 'success')
+        } else if (res.status === 'FAILED') {
+          setExtractingTask('')
+          showToast(res.errorMessage || 'Reel extraction failed.', 'error')
+        }
+      } catch {
+        /* Retry on next poll */
+      }
+    }
+    const timer = window.setInterval(() => { void poll() }, 3000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [extractingTask, leadsPath])
   useEffect(() => {
     let active = true
-    setLoading(true); setError(''); setCapture(false); setNotice('')
+    setLoading(true); setError(''); setCapture(false)
     async function load() {
       try {
         const user = await request<Account>('auth/me')
         if (!active) return
         setAccount(user)
-        if (tab === 'profile') {
-          const [value, resume] = await Promise.all([request<Profile | null>('workspace/profile'), request<{name: string} | null>('workspace/resume')])
-          if (active) { setProfile(value); setSavedName(resume?.name ?? null) }
+        if (tab === 'profile' || tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'applied') {
+          const [prof, leadRows, resume] = await Promise.all([
+            request<Profile | null>('workspace/profile'),
+            tab === 'profile' ? Promise.resolve(null) : request<Lead[]>(leadsPath),
+            tab === 'profile' ? request<{name: string} | null>('workspace/resume') : Promise.resolve(null),
+          ])
+          if (!active) return
+          setProfile(prof)
+          setSavedName(resume?.name ?? null)
+          if (leadRows) setLeads(leadRows)
         }
-        if (tab === 'queue' || tab === 'leads') { const value = await request<Lead[]>('workspace/leads'); if (active) setLeads(value) }
       } catch (e) {
         if (active) { if (e instanceof ApiError && e.status === 401) setAccount(null); else setError(message(e)) }
       } finally { if (active) setLoading(false) }
     }
     void load()
     return () => { active = false }
-  }, [tab, reload])
-  const current = nav.find(t => t.id === tab) || nav[0]
-  return <main className="workspace"><nav aria-label="Personal workspace">{nav.map(({ id, name, Icon }) => <a key={id} aria-current={id === tab ? 'page' : undefined} href={'#account/' + id}><Icon/>{name}</a>)}</nav>
-    <div className="workspace-title"><div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'queue' ? 'Morning queue' : current.name}</h1></div>{account && <button onClick={async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { setError(message(e)) } }}>Sign out</button>}</div>
-    {loading ? <p role="status">Loading workspace…</p> : error ? <div className="panel"><p role="alert">{error}</p><button onClick={() => setReload(n => n + 1)}>Retry</button></div> : !account ? <div className="panel key-panel"><AuthForm enter={user => { setAccount(user); setReload(n => n + 1) }}/></div> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account} update={setAccount}/><Connections/></div> : <>
-      {!account.geminiKeyLast4 && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> to parse resumes and capture leads.</p>}
-      {tab === 'profile' ? <Resume profile={profile} update={setProfile} savedName={savedName} setSavedName={setSavedName}/> : <>{capture ? <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture saved={async () => { setLeads(await request('workspace/leads')); setCapture(false); setNotice('Lead saved to your workspace.') }}/></Dialog> : <button onClick={() => setCapture(true)}><Plus/>Add Reel or Job URL</button>}
-      {notice && <p role="status">{notice}</p>}<LiveLeads leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status} : l))}/></>}
-    </>}</main>
+  }, [tab, reload, leadsPath])
+  async function refreshMatches() {
+    setRefreshing(true); setError('')
+    try {
+      await request('workspace/leads/refresh', 'POST')
+      setLeads(await request<Lead[]>(leadsPath))
+      showToast('Matches refreshed against your profile.', 'success')
+    } catch (e) { showToast(message(e), 'error') }
+    finally { setRefreshing(false) }
+  }
+  async function addProfileSkill(skill: string, leadId?: string) {
+    try {
+      const res = await request<{ profile: Profile; added: boolean; updatedLead: Lead | null }>(
+        'workspace/profile/skills',
+        'POST',
+        { skill, leadId },
+      )
+      setProfile(res.profile)
+      if (res.updatedLead) {
+        setLeads(old => old.map(l => (l.jobLead.id === res.updatedLead!.jobLead.id ? res.updatedLead! : l)))
+      }
+      if (res.added) {
+        void request<Lead[]>(leadsPath).then(setLeads).catch(() => {})
+      }
+      showToast(res.added ? `Added "${skill}" to your profile.` : `"${skill}" is already in your profile.`, 'success')
+    } catch (e) {
+      showToast(message(e), 'error')
+      throw e
+    }
+  }
+  const current = tabs.find(t => t.id === tab) || tabs[0]
+  const isLeadTab = tab === 'queue' || tab === 'leads' || tab === 'social' || tab === 'applied'
+  const signOut = account ? async () => { try { await request('auth/logout', 'POST'); setAccount(null); location.hash = '' } catch (e) { showToast(message(e), 'error') } } : undefined
+  return <main className="workspace"><WorkspaceNav tab={tab} personal onSignOut={signOut}/>
+    {(loading || refreshing || extractingTask) && <div className="top-loader" aria-hidden="true"/>}
+    <div className="workspace-title">
+      <div><div className="eyebrow">{account?.name || 'Personal'} workspace</div><h1>{tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1><p>{tabSubtitles[tab] || ''}</p></div>
+      {account && isLeadTab && <div className="toolbar-actions">
+        {(tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 className="spin"/> : <RefreshCw/>}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
+        <button type="button" className="primary" onClick={() => setCapture(true)}><Plus/>Add lead</button>
+      </div>}
+    </div>
+    {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin"/><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button onClick={() => setReload(n => n + 1)}>Retry</button></div> : !account ? <div className="panel key-panel"><AuthForm enter={user => { setAccount(user); setReload(n => n + 1) }}/></div> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account} update={setAccount}/><Connections/></div> : <>
+      {tab !== 'profile' && !hasKey && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> (or configure <code>GEMINI_API_KEY</code> in <code>.env</code>) to parse resumes, capture social leads, and build tailored CVs.</p>}
+      {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey} savedName={savedName} setSavedName={setSavedName}/> : <>{capture && <Dialog title="Add Reel or Job URL" close={() => setCapture(false)}><Capture onAsyncTask={taskId => { setCapture(false); setExtractingTask(taskId); showToast('Queued Reel for background extraction…', 'info') }} saved={async res => { setLeads(await request(leadsPath)); setCapture(false); showToast(res.warning ? 'Saved with basic capture: ' + res.warning : 'Lead saved to your workspace.', res.warning ? 'info' : 'success') }}/></Dialog>}
+      {extractingTask && <div className="loader-banner" role="status"><Loader2 size={16} className="spin"/><span>Extracting Reel details in the background…</span></div>}
+      <LiveLeads key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id,status) => setLeads(old => old.map(l => l.jobLead.id === id ? {...l,status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null} : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill}/></>}
+    </>}
+    {account && <ApplyBotWidget hasProfile={Boolean(profile?.parsedJson)} jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))}/>}
+  </main>
 }
