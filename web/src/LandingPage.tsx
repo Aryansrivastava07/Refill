@@ -32,7 +32,7 @@ export function LandingPage({ session }: { session: Session }) {
   const step2Y = useTransform(smoothFlow, [0, 1], reduced ? [0, 0] : [50, -24])
   const stepOffsets = [step0Y, step1Y, step2Y]
 
-  const primaryHref = '#account/queue'
+  const primaryHref = '#account/home'
   const primaryLabel = session === 'member' ? 'Open Workspace' : session === 'guest' ? 'Sign In' : 'Open Workspace'
 
   return (

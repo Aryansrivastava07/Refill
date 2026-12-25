@@ -62,6 +62,25 @@ def parse_index(payload: dict) -> tuple[list[RawJobPost], set[tuple[str, str]]]:
     return posts, tenants
 
 
+def hiring_posts(payload: dict) -> list[RawJobPost]:
+    posts = []
+    for item in payload.get("organic_results", []):
+        link = (item.get("link") or "").split("?")[0].split("#")[0]
+        if not re.match(r"^https://(?:[a-z]+\.)?linkedin\.com/posts/[^/]+", link, re.I):
+            continue
+        title, text = item.get("title") or "", item.get("snippet") or ""
+        evidence = f"{title} {text}"
+        if not re.search(r"\b(founder|engineering manager|recruiter|talent acquisition|cofounder)\b", evidence, re.I):
+            continue
+        if not re.search(r"\b(hiring|join (our|my) team|open positions?)\b", evidence, re.I):
+            continue
+        if re.search(r"\b(not hiring|no longer hiring|position filled|applications closed)\b", evidence, re.I):
+            continue
+        posts.append(RawJobPost(source_channel="hidden:linkedin", source_type="LINKEDIN_URL",
+                                source_url=link, title=title[:200], description=text[:1500], location=""))
+    return posts
+
+
 def discover_index() -> tuple[list[RawJobPost], set[tuple[str, str]]]:
     key = os.getenv("SERPAPI_API_KEY")
     posts, tenants = [], set()
@@ -85,6 +104,16 @@ def discover_index() -> tuple[list[RawJobPost], set[tuple[str, str]]]:
             except (httpx.HTTPError, ValueError):
                 logger.warning("Jobs index unavailable for %s", query)
         role = rotating_window(queries["fresher_junior_queries"], 1)[0]
+        try:
+            response = client.get("https://serpapi.com/search.json", params={
+                "engine": "google", "gl": "in", "api_key": key, "tbs": "qdr:w",
+                "q": 'site:linkedin.com/posts/ ("founder" OR "engineering manager" OR "recruiter") '
+                     '("hiring" OR "join our team") India ' + role,
+            })
+            response.raise_for_status()
+            posts.extend(hiring_posts(response.json()))
+        except (httpx.HTTPError, ValueError):
+            logger.warning("Public hiring post index unavailable")
         for domain in rotating_window(PORTAL_DOMAINS, 3):
             try:
                 response = client.get("https://serpapi.com/search.json", params={

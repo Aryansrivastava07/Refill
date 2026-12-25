@@ -1,3 +1,5 @@
+import { FollowUpEditor, InterviewPrep } from './Insights'
+import { Dashboard, due, inFeed, stages, stageLabel, stageOf } from './Dashboard'
 import { SiteApply, BatchApplications, ReferralEmail } from './SiteApply'
 import { useEffect, useState, type FormEvent } from 'react'
 import { motion } from 'motion/react'
@@ -21,6 +23,10 @@ function ApplyBy({ deadline }: { deadline?: string | null }) {
 
 function useDeadlineClock(deadlines: (string | null | undefined)[]) {
   const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(tick)
+  }, [])
   const next = deadlines.reduce<number>((soonest, date) => {
     const time = date ? Date.parse(date) : NaN
     return time > now ? Math.min(time, soonest) : soonest
@@ -33,7 +39,19 @@ function useDeadlineClock(deadlines: (string | null | undefined)[]) {
   return now
 }
 
+const addedFormat = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric',
+  hour: 'numeric', minute: '2-digit', hour12: true,
+})
+
+function AddedAt({ value }: { value?: string }) {
+  if (!value || !Number.isFinite(Date.parse(value))) return null
+  return <time className="lead-added" dateTime={value}>Added {addedFormat.format(new Date(value))} IST</time>
+}
+
 type Listing = Facts & {
+  createdAt?: string
+  recruiterEmail?: string | null
   deadline?: string | null
   id: string
   role: string
@@ -75,6 +93,8 @@ type SearchResponse = {
 }
 
 export type Lead = {
+  followUpDays?: number
+  duplicate?: { sources: string[]; applied: boolean }
   decision?: 'eligible' | 'review' | 'excluded'
   stretch?: boolean
   receipt?: {provider:string,recipient:string,reference?:string} | null
@@ -238,7 +258,15 @@ export function PublicJobs({ personal }: { personal: boolean }) {
     setSearchError('')
   }
 
-  async function saveToQueue(item: Listing | SearchListing) {
+  const [application, setApplication] = useState<Lead | null>(null)
+
+  function emailButton(item: Listing) {
+    if (!personal || !item.recruiterEmail) return null
+    return <button type="button" className="btn-compact" disabled={!!savingId}
+      onClick={() => void saveToQueue(item, true)}><Mail size={14}/>Save &amp; email with resume</button>
+  }
+
+  async function saveToQueue(item: Listing | SearchListing, email = false) {
     setSavingId(item.id)
     const isWebCrawl = 'origin' in item && item.origin === 'web_crawl'
     try {
@@ -266,8 +294,17 @@ export function PublicJobs({ personal }: { personal: boolean }) {
             },
           }
         : { jobLeadId: item.id }
-      const saved = await request<{ id: string; matchScore: number }>('workspace/leads/save', 'POST', payload)
+      const saved = await request<{ id: string; matchScore: number; lead: Lead }>('workspace/leads/save', 'POST', payload)
       setSavedIds(prev => ({ ...prev, [item.id]: saved.matchScore }))
+      if (email) {
+        if (saved.lead.status === 'APPLIED' || saved.lead.emailDispatch) {
+          showToast('Already applied or awaiting delivery confirmation.', 'info')
+          return
+        }
+        setDetail(null)
+        setApplication(saved.lead)
+        return
+      }
       showToast(`Saved "${item.role}" at ${item.company} in Social leads.`, 'success')
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Unable to save this role.', 'error')
@@ -388,6 +425,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
             </div>
             {searchItem && <span className="stitch-match-pill" title="Based on your search terms">{searchItem.relevanceScore}% search relevance</span>}
           </div>
+          <AddedAt value={j.createdAt} />
           <ApplyBy deadline={j.deadline} />
           <p className="lead-meta-line">{metaParts.join(' · ')}</p>
           {!!j.skills?.length && <ul className="skill-list compact-skills">
@@ -399,6 +437,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
           <div className="stitch-card-footer">
             <div className="stitch-card-footer-left">
               <button type="button" className="btn-compact" onClick={() => setDetail(j)}>Details</button>
+              {emailButton(j)}
               {personal && (savedScore !== undefined
                 ? <span className="stitch-match-pill">{savedScore ? 'Saved · ' + savedScore + '%' : 'Saved'}</span>
                 : <button type="button" className="btn-compact" disabled={savingId === j.id} onClick={() => void saveToQueue(j)}>{savingId === j.id ? <Loader2 size={14} className="spin" /> : <BookmarkPlus size={14} />}{savingId === j.id ? 'Saving…' : 'Save'}</button>)}
@@ -416,17 +455,21 @@ export function PublicJobs({ personal }: { personal: boolean }) {
       </div>
     </>}
 
+    {application && <SiteApply lead={application} close={() => setApplication(null)}
+      saveDraft={(coldEmailSubject, coldEmailBody) => setApplication({ ...application, coldEmailSubject, coldEmailBody })}
+      done={() => { setApplication(null); showToast('Application recorded in Applied jobs.', 'success') }}/>}
     {detail && (!detail.deadline || Date.parse(detail.deadline) > now) && <Dialog title={detail.role} subtitle={detail.company + (detail.location ? ' · ' + detail.location : '')} close={() => setDetail(null)}>
       <div className="lead-detail-modal">
         <div className="stitch-modal-badges">
           <span className="stitch-cat-pill">{readable(detail.sourceType)}</span>
           <span className="stitch-verified-pill">{'origin' in detail && detail.origin === 'web_crawl' ? 'Web crawl' : 'Verified open'}</span>
         </div>
+        <AddedAt value={detail.createdAt} />
         <ApplyBy deadline={detail.deadline} />
         <JobFacts {...detail} candidateSkills={candidateSkills} onAddSkill={personal ? addPublicSkill : undefined} />
         <ReferralFinderPanel company={detail.company} role={detail.role} location={detail.location} personal={Boolean(personal)} autoLoad />
         <div className="stitch-modal-footer-split">
-          <div><Links job={detail} /></div>
+          <div><Links job={detail} />{emailButton(detail)}</div>
           {personal && (savedIds[detail.id] !== undefined
             ? <span className="stitch-match-pill">{savedIds[detail.id] ? 'Saved · ' + savedIds[detail.id] + '%' : 'Saved'}</span>
             : <button type="button" className="primary" disabled={savingId === detail.id} onClick={() => void saveToQueue(detail)}>{savingId === detail.id ? <Loader2 size={15} className="spin" /> : <BookmarkPlus size={15} />}{savingId === detail.id ? 'Saving…' : 'Save to queue'}</button>)}
@@ -451,7 +494,40 @@ function SourceDescription({ id }: { id: string }) {
     : <button disabled={loading} onClick={load}>{loading ? 'Loading…' : 'Read full captured description'}</button>
 }
 
-function OutreachBox({ lead, copy }: { lead: Lead, copy: (text: string) => Promise<void> }) {
+function DuplicateNotice({ lead }: { lead: Lead }) {
+  return lead.duplicate ? <small className="lead-state warn">
+    {lead.duplicate.applied ? 'Possible duplicate of an application' : 'Possible duplicate'} / {lead.duplicate.sources.map(readable).join(', ')}
+  </small> : null
+}
+
+function EmailApplication({ lead, open }: { lead: Lead, open: () => void }) {
+  if (!lead.jobLead.recruiterEmail || lead.status === 'APPLIED' || lead.emailDispatch) return null
+  return <button type="button" className="btn-compact" onClick={open}>
+    <Mail size={14}/>Email with resume
+  </button>
+}
+
+function OutreachBox({ lead, copy, replace, open }: {
+  lead: Lead
+  copy: (text: string) => Promise<void>
+  replace?: (lead: Lead) => void
+  open?: () => void
+}) {
+  const [writing, setWriting] = useState(false)
+  async function rewrite() {
+    setWriting(true)
+    try {
+      const draft = await request<Pick<Lead, 'coldEmailSubject' | 'coldEmailBody' | 'referralDmBody'>>(
+        'workspace/leads/' + lead.jobLead.id + '/draft-ai', 'POST', { kind })
+      replace?.(kind === 'email'
+        ? { ...lead, coldEmailSubject: draft.coldEmailSubject, coldEmailBody: draft.coldEmailBody }
+        : { ...lead, referralDmBody: draft.referralDmBody })
+    } catch (error) {
+      showToast((error as Error).message, 'error')
+    } finally {
+      setWriting(false)
+    }
+  }
   const [kind, setKind] = useState<'email' | 'referral'>('email')
   const j = lead.jobLead
   const gmail = new URLSearchParams({
@@ -463,14 +539,17 @@ function OutreachBox({ lead, copy }: { lead: Lead, copy: (text: string) => Promi
   return <section className="outreach-box" aria-label="Outreach drafts">
     <div className="spread"><h3>Outreach drafts</h3><span className="muted">{j.recruiterEmail ? 'To: ' + j.recruiterEmail : 'Ready to personalize'}</span></div>
     <div className="segments">
-      <button type="button" aria-pressed={kind === 'email'} onClick={() => setKind('email')}>Cold email</button>
-      {lead.referralDmBody && <button type="button" aria-pressed={kind === 'referral'} onClick={() => setKind('referral')}>Referral DM</button>}
+      <button type="button" disabled={writing} aria-pressed={kind === 'email'} onClick={() => setKind('email')}>Cold email</button>
+      <button type="button" disabled={writing} aria-pressed={kind === 'referral'} onClick={() => setKind('referral')}>Referral DM</button>
     </div>
     <div className="draft">
-      {kind === 'email' ? <><strong>{lead.coldEmailSubject}</strong><p>{lead.coldEmailBody}</p></> : <p>{lead.referralDmBody}</p>}
+      {kind === 'email' ? <><strong>{lead.coldEmailSubject}</strong><p>{lead.coldEmailBody || 'Generate an email with AI.'}</p></> : <p>{lead.referralDmBody || 'Generate a referral DM with AI.'}</p>}
     </div>
     <div className="actions compact">
-      {kind === 'email' && <>
+      {replace && lead.status !== 'APPLIED' && !lead.emailDispatch &&
+        <button type="button" disabled={writing} onClick={rewrite}><Sparkles/>{writing ? 'Writing...' : (kind === 'email' ? lead.coldEmailBody : lead.referralDmBody) ? 'Rephrase with AI' : 'Write with AI'}</button>}
+      {kind === 'email' && !writing && open && <EmailApplication lead={lead} open={open}/>}
+      {kind === 'email' && lead.coldEmailBody && <>
         <a className="button" target="_blank" rel="noreferrer" href={'https://mail.google.com/mail/?' + gmail}><Mail/>Open in Gmail</a>
         <button type="button" onClick={() => copy((lead.coldEmailSubject ? lead.coldEmailSubject + '\n\n' : '') + lead.coldEmailBody!)}><Clipboard/>Copy email</button>
       </>}
@@ -490,7 +569,11 @@ function LeadDetailView({
   onRemove,
   onAddSkill,
   onCopy,
+  replace,
+  open,
 }: {
+  replace?: (lead: Lead) => void
+  open: () => void
   lead: Lead
   isExpired: boolean
   hasKey?: boolean
@@ -521,6 +604,8 @@ function LeadDetailView({
       {j.workMode !== 'UNKNOWN' && <span>{readable(j.workMode)}</span>}
       {(j.experienceText || j.experienceLevel !== 'UNKNOWN') && <span>{j.experienceText || readable(j.experienceLevel)}</span>}
       {j.compensation && <span>{j.compensation}</span>}
+      <DuplicateNotice lead={lead}/>
+      <AddedAt value={j.createdAt} />
       <ApplyBy deadline={j.deadline} />
     </div>
     <Links job={j} expired={isExpired}/>
@@ -534,8 +619,9 @@ function LeadDetailView({
     <SourceDescription id={j.id}/>
     <MatchDetails score={lead.matchScore} reason={lead.matchReason} decision={lead.decision}/>
     {j.eligibility && j.eligibility !== j.location && <p className="meta"><strong>Eligibility:</strong> {j.eligibility}</p>}
-    {lead.coldEmailBody && <OutreachBox lead={lead} copy={onCopy}/>}
-    <ReferralFinderPanel company={j.company} role={j.role} location={j.location} personal autoLoad onCopy={onCopy}/>
+    <OutreachBox lead={lead} copy={onCopy} replace={replace} open={isExpired ? undefined : open}/>
+    <InterviewPrep lead={lead}/>
+    <ReferralFinderPanel jobId={j.id} company={j.company} role={j.role} location={j.location} personal autoLoad onCopy={onCopy}/>
     {lead.receipt && <section><h3>Submission receipt</h3><p>{lead.receipt.provider} · {lead.receipt.recipient} · {lead.appliedAt?.slice(0,10)}</p>
       {lead.receipt.reference && <p>Message ID · {lead.receipt.reference}</p>}
       {lead.receipt.provider==='Lever' && <button onClick={async()=>{try{setProof((await request<{image:string}>('workspace/leads/'+j.id+'/proof')).image)}catch(e){showToast((e as Error).message,'info')}}}>View confirmation screenshot</button>}
@@ -588,6 +674,7 @@ export function LiveLeads({
   queue,
   missed = false,
   picked = false,
+  home = false,
   social = false,
   review = false,
   applied = false,
@@ -602,6 +689,7 @@ export function LiveLeads({
   queue: boolean
   missed?: boolean
   picked?: boolean
+  home?: boolean
   social?: boolean
   review?: boolean
   applied?: boolean
@@ -620,14 +708,20 @@ export function LiveLeads({
   const [filters, setFilters] = useState<JobFilterState>(emptyJobFilters)
   const now = useDeadlineClock(leads.map(l => l.jobLead.deadline))
   const expired = (l: Lead) => l.jobLead.linkStatus === 'EXPIRED' || Boolean(l.jobLead.deadline && Date.parse(l.jobLead.deadline) <= now)
-  const selected = review ? leads.filter(l => l.status === 'QUEUED' && l.decision === 'review')
+  const [feed, setFeed] = useState('Fresh')
+  const [stage, setStage] = useState('')
+  const tracking = applied || (home && (feed === 'Tracker' || feed === 'Follow-ups'))
+  const dashboardLeads = home ? leads.filter(l => l.status === 'APPLIED' || !expired(l)) : []
+  const selected = home ? dashboardLeads.filter(l => inFeed(l, feed, now))
+    .sort((a,b) => Date.parse((tracking ? b.appliedAt : b.jobLead.createdAt) || '') - Date.parse((tracking ? a.appliedAt : a.jobLead.createdAt) || ''))
+    : review ? leads.filter(l => l.status === 'QUEUED' && l.decision === 'review')
     : picked ? leads.filter(l => l.status === 'PICKED') : queue
     ? leads.filter(l => l.status === 'QUEUED' && !expired(l))
     : applied
       ? leads.filter(l => l.status === 'APPLIED')
       : leads
-  const baseRows = applied ? selected : selected.filter(l => expired(l) === missed)
-  const rows = baseRows.filter(l => matchesJobFilters({ ...l.jobLead, status: l.status }, filters))
+  const baseRows = tracking ? selected : selected.filter(l => expired(l) === missed)
+  const rows = baseRows.filter(l => (!tracking || !stage || stageOf(l) === stage) && matchesJobFilters({ ...l.jobLead, status: l.status }, filters))
   const detailLead = detailId ? rows.find(l => l.jobLead.id === detailId) || baseRows.find(l => l.jobLead.id === detailId) || null : null
   const hasFilters = countActiveFilters(filters) > 0
 
@@ -637,8 +731,10 @@ export function LiveLeads({
       await request('workspace/leads/' + id, 'PATCH', { status })
       await exit
       update(id, status)
-      if (status === 'PICKED') setApplying(leads.find(l => l.jobLead.id === id) || null)
-      else showToast('Lead status updated.', 'success')
+      if (status === 'PICKED') {
+        const lead = leads.find(l => l.jobLead.id === id)
+        if (lead) setApplying({ ...lead, status })
+      } else showToast('Lead status updated.', 'success')
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Update failed.', 'error')
       if (exit) throw e
@@ -691,6 +787,14 @@ export function LiveLeads({
         : 'No matching leads found yet. Upload your resume in Profile & Resume or refresh matches.'
 
   return <>
+    {home && <Dashboard leads={dashboardLeads} feed={feed} now={now} select={next => {
+      setFeed(next); setStage(''); setFilters(emptyJobFilters)
+    }}/>}
+    {tracking && <div className="home-switch" aria-label="Application stages">
+      {['', ...stages].map(s => <button key={s} className="btn-compact" aria-pressed={stage === s} onClick={() => setStage(s)}>
+        {s ? stageLabel(s) : 'All'} ({baseRows.filter(l => !s || stageOf(l) === s).length})
+      </button>)}
+    </div>}
     {picked && <BatchApplications leads={rows} sent={id=>update(id,'APPLIED')}/>}
     {baseRows.length > 0 && (
       <JobFiltersBar
@@ -701,10 +805,10 @@ export function LiveLeads({
         totalFiltered={rows.length}
       />
     )}
-    {!rows.length && <div className="panel empty">
+    {!rows.length && !(home && ['Hidden','Watchlist'].includes(feed)) && <div className="panel empty">
       <Inbox />
-      <h2>{hasFilters ? 'No matching leads for these filters' : missed ? 'No missed jobs' : review ? 'Nothing to review' : picked ? 'No picked jobs yet' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
-      <p>{hasFilters ? 'Reset filters to see all matching leads.' : picked ? 'Pick a job from your morning queue to see it here.' : emptyMessage}</p>
+      <h2>{hasFilters ? 'No matching leads for these filters' : home || tracking ? 'No jobs in this view' : missed ? 'No missed jobs' : review ? 'Nothing to review' : picked ? 'No picked jobs yet' : social ? 'No social leads yet' : applied ? 'No applied jobs yet' : queue ? 'Your queue is clear' : 'No matching leads yet'}</h2>
+      <p>{hasFilters ? 'Reset filters to see all matching leads.' : home || tracking ? 'Explore fresh jobs or select another view.' : picked ? 'Pick a job from your morning queue to see it here.' : emptyMessage}</p>
       {hasFilters ? <button type="button" onClick={() => setFilters(emptyJobFilters)}>Clear filters</button> : applied && <a href="#account/queue" className="button">Review Morning queue</a>}
     </div>}
     {rows.length > 0 && queue && (
@@ -751,6 +855,8 @@ export function LiveLeads({
                     {forwarded && <span className="stitch-tag-muted">Social lead</span>}
                   </div>
                 </div>
+                <DuplicateNotice lead={l}/>
+                <AddedAt value={j.createdAt} />
                 <ApplyBy deadline={j.deadline} />
                 {metaLine && <p className="lead-meta-line">{metaLine}</p>}
                 {!!ordered.length && <ul className="skill-list compact-skills">
@@ -762,6 +868,7 @@ export function LiveLeads({
                   })}
                   {ordered.length > 4 && <li className="skill-more">+{ordered.length - 4}</li>}
                 </ul>}
+                <EmailApplication lead={l} open={() => setApplying(l)}/>
                 <div className="stitch-queue-snapshot">
                   <p className="lead-summary">{j.summary || 'Open details to view match breakdown, outreach drafts, and referral contacts.'}</p>
                 </div>
@@ -816,6 +923,9 @@ export function LiveLeads({
               </div>
             </div>
             {(l.decision === 'review' || l.decision === 'excluded') && <p className="lead-state warn">{l.matchReason}</p>}
+            <DuplicateNotice lead={l}/>
+            {l.status === 'APPLIED' && l.appliedAt && <small>Submitted {addedFormat.format(new Date(l.appliedAt))} IST</small>}
+            <AddedAt value={j.createdAt} />
             <ApplyBy deadline={j.deadline} />
             {metaLine && <p className="lead-meta-line">{metaLine}</p>}
             {!!ordered.length && <ul className="skill-list compact-skills">
@@ -831,11 +941,13 @@ export function LiveLeads({
             <div className="stitch-card-footer">
               <div className="stitch-card-footer-left">
                 <button type="button" className="btn-compact" onClick={() => setDetailId(j.id)}>Details</button>
-                {remove && !applied && !review && !missed && <button type="button" className="quick-delete" disabled={!!busy}
+                {remove && l.status !== 'APPLIED' && !review && !missed && <button type="button" className="quick-delete" disabled={!!busy}
                   title="Delete lead" aria-label={`Delete ${j.role} at ${j.company}`} onClick={() => deleteLead(j.id)}>
                   <Trash2 size={16} aria-hidden="true" />
                 </button>}
-                {missed ? null : l.status === 'PICKED' ? (
+                {due(l, now) && <FollowUpEditor lead={l} recorded={() => replace?.({ ...l, outcome: 'Followed up' })}/>}
+                {!missed && <EmailApplication lead={l} open={() => setApplying(l)}/>}
+                {missed ? null : (l.status === 'PICKED' || (l.status === 'QUEUED' && /^https:\/\/(?:jobs(?:\.eu)?\.lever\.co|(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io)\//i.test(j.applyUrl))) && (!j.recruiterEmail || l.emailDispatch) ? (
                   <button type="button" className="btn-compact" disabled={!!l.emailDispatch} onClick={() => setApplying(l)}>
                     {l.emailDispatch === 'sent' ? 'Mail sent' : l.emailDispatch ? 'Awaiting confirmation' : 'Review & Apply'}
                   </button>
@@ -843,12 +955,12 @@ export function LiveLeads({
                   <label className="outcome-select">
                     <span className="sr-only">Outcome</span>
                     <select value={l.outcome || ''} onChange={async e => {
-                      const outcome = e.target.value
+                      const outcome = e.target.value || null
                       try { await request('workspace/leads/' + j.id + '/outcome', 'PATCH', { outcome }); replace?.({ ...l, outcome }) }
                       catch (err) { showToast((err as Error).message, 'error') }
                     }}>
-                      <option value="" disabled>Awaiting reply</option>
-                      {['Interview', 'Offer', 'Not selected'].map(o => <option key={o}>{o}</option>)}
+                      <option value="">Submitted</option>
+                      {stages.slice(1).map(o => <option key={o} value={o}>{stageLabel(o)}</option>)}
                     </select>
                   </label>
                 ) : !cardApplyUrl && hasSharedPostLink && j.sourceUrl ? (
@@ -875,7 +987,7 @@ export function LiveLeads({
         })}
       </div>
     )}
-    {applying && !expired(applying) && <SiteApply key={applying.jobLead.id} lead={applying} saveDraft={(subject,message)=>replace?.({...applying,status:'PICKED',coldEmailSubject:subject,coldEmailBody:message})} close={() => setApplying(null)} markApplied={() => {
+    {applying && !expired(applying) && <SiteApply key={applying.jobLead.id} lead={applying} saveDraft={(subject,message)=>replace?.({...applying,coldEmailSubject:subject,coldEmailBody:message})} close={() => setApplying(null)} markApplied={() => {
       update(applying.jobLead.id,'APPLIED'); setApplying(null); showToast('Marked as applied. Find it in Applied.', 'success')
     }} done={() => {
       update(applying.jobLead.id,'APPLIED'); setApplying(null); showToast('Application submitted. Find it in Applied.', 'success')
@@ -894,6 +1006,8 @@ export function LiveLeads({
           onRemove={remove ? deleteLead : undefined}
           onAddSkill={onAddSkill ? skill => onAddSkill(skill, detailLead.jobLead.id) : undefined}
           onCopy={copy}
+          replace={replace}
+          open={() => { setDetailId(''); setApplying(detailLead) }}
         />
         {pasteId === detailLead.jobLead.id && replace && <CaptionPasteForm busy={!!busy} text={pasteText} setText={setPasteText} onSubmit={() => void reextract(detailLead.jobLead.id, pasteText.trim())}/>}
       </div>

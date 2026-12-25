@@ -96,6 +96,7 @@ function ContactAvatar({ name, avatarUrl }: { name: string, avatarUrl?: string }
 }
 
 export function ReferralFinderPanel({
+  jobId,
   company,
   role,
   location = '',
@@ -106,10 +107,12 @@ export function ReferralFinderPanel({
   company: string
   role: string
   location?: string
+  jobId?: string
   personal?: boolean
   autoLoad?: boolean
   onCopy?: (text: string) => Promise<void> | void
 }) {
+  const [college, setCollege] = useState('')
   const key = cacheKey(personal, company, role, location)
   const [data, setData] = useState<ReferralSearchResult | null>(() => sessionCache.get(key) ?? null)
   const [loading, setLoading] = useState(false)
@@ -125,10 +128,11 @@ export function ReferralFinderPanel({
         company,
         role,
         location: location || undefined,
+        ...(personal && college.trim() ? { college: college.trim() } : {}),
         ...(refresh ? { refresh: true } : {}),
       })
       if (signal?.cancelled) return
-      sessionCache.set(key, result)
+      if (!personal) sessionCache.set(key, result)
       setData(result)
       setFilter('ALL')
     } catch (err) {
@@ -191,6 +195,12 @@ export function ReferralFinderPanel({
     : buildClientFallbackLinks(company, role, location)
 
   return <section className="referral-finder" aria-label="LinkedIn referral contacts">
+    {personal && <form className="home-switch" onSubmit={e => { e.preventDefault(); void runLookup(true) }}>
+      <input type="text" placeholder="College or university" aria-label="College or university" maxLength={120}
+        value={college} onChange={e => setCollege(e.target.value)}/>
+      <button disabled={loading} className="btn-compact">Prioritize alumni</button>
+      {college.trim() && <a target="_blank" rel="noreferrer" href={'https://www.linkedin.com/search/results/people/?keywords=' + encodeURIComponent(company + ' ' + college.trim())}>Search alumni</a>}
+    </form>}
     <div className="spread referral-head">
       <div>
         <h3><Users size={16} aria-hidden="true"/> Find referral people on LinkedIn</h3>
@@ -269,6 +279,13 @@ export function ReferralFinderPanel({
                 <button type="button" className="stitch-btn-outline stitch-btn-sm" title="Copy personalized LinkedIn referral DM" onClick={() => void handleCopy(c.dmMessage, 'Referral DM')}>
                   <MessageSquareText size={13}/>DM
                 </button>
+                {jobId && c.linkedinUrl && <button className="stitch-btn-outline stitch-btn-sm" type="button" onClick={async () => {
+                  if (!window.confirm('Record a LinkedIn request you already sent to ' + c.name + '?')) return
+                  try {
+                    await request('workspace/career/referrals/' + jobId,'POST',{ url:c.linkedinUrl, message:c.dmMessage })
+                    showToast('Tracked in Referrals.', 'success')
+                  } catch (e) { showToast((e as Error).message, 'error') }
+                }}>Log sent DM</button>}
               </div>
             </div>
           </li>

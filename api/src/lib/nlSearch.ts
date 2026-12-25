@@ -28,6 +28,8 @@ export type SearchIntent = {
 };
 
 export type SearchCandidate = {
+  createdAt?: Date;
+  recruiterEmail?: string | null;
   deadline?: Date | null;
   id: string;
   role: string;
@@ -378,6 +380,8 @@ function toResult(candidate: SearchCandidate, score: number, highlights: string[
   });
   return {
     id: candidate.id,
+    createdAt: candidate.createdAt ?? (origin === 'web_crawl' ? new Date() : undefined),
+    recruiterEmail: candidate.recruiterEmail,
     role: candidate.role,
     company: candidate.company,
     location: candidate.location,
@@ -675,7 +679,7 @@ async function defaultLoadOpenJobs(intent: SearchIntent, after?: { scrapedAt: Da
     summary, "rawSourceText", "experienceText", compensation, skills)
     LIKE ${'%' + term.replace(/[!%_]/g, '!$&') + '%'} ESCAPE '!'`);
   return prisma.$queryRaw<Array<SearchCandidate & { scrapedAt: Date }>>`
-    SELECT id, deadline, "scrapedAt", role, company, location, "sourceType", "sourceUrl", "applyUrl", attribution,
+    SELECT id, deadline, "createdAt", "recruiterEmail", "scrapedAt", role, company, location, "sourceType", "sourceUrl", "applyUrl", attribution,
       "workMode", "experienceLevel", "experienceText", compensation, "normalizedRole",
       "minYearsExp", "maxYearsExp", "salaryMinLpa", "salaryMaxLpa", summary, "rawSourceText", eligibility, skills
     FROM "JobLead"

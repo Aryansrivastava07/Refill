@@ -96,6 +96,9 @@ model User {
   whatsappCode String? @unique
   whatsappCodeExpires DateTime?
   messages WorkspaceMessage[]
+  careerPlan CareerPlan?
+  talentCard TalentCard?
+  recruiter Recruiter?
   referralRequests ReferralRequest[]
   applicationResumes ApplicationResume[]
   sessions               Session[]
@@ -241,6 +244,7 @@ model JobLead {
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
+  opening         HiringOpening?
   queueItems      QueueItem[]
 
   @@unique([scopeKey, dedupeKey])
@@ -264,6 +268,7 @@ model QueueItem {
   confirmationImage Bytes?
   historyHidden    Boolean @default(false)
   formAnswers       Json?
+  updates          ApplicationUpdate[]
   outcome          String?
   emailDispatch    String?
   coldEmailSubject String?
@@ -334,4 +339,77 @@ model IngestionTask {
 
   @@index([status, attempts, createdAt])
   @@index([userId, createdAt])
+}
+
+model CareerPlan {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  college String @default("")
+  companies String[] @default([])
+  followUpDays Int @default(5)
+  reminders Boolean @default(false)
+  lastReminderDay String?
+}
+
+model ApplicationUpdate {
+  id String @id @default(cuid())
+  itemId String
+  item QueueItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  stage String
+  createdAt DateTime @default(now())
+  @@index([itemId, createdAt])
+}
+
+model TalentCard {
+  id String @id @default(cuid())
+  userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  visible Boolean @default(false)
+  alias String
+  headline String
+  skills String[]
+  location String
+  years Int
+  summary String
+  blocked String[] @default([])
+  updatedAt DateTime @updatedAt
+  invitations HiringInvitation[]
+  @@index([visible, updatedAt])
+}
+
+model Recruiter {
+  id String @id @default(cuid())
+  userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company String
+  website String
+  name String
+  status String @default("pending")
+  createdAt DateTime @default(now())
+  openings HiringOpening[]
+}
+
+model HiringOpening {
+  id String @id @default(cuid())
+  recruiterId String
+  recruiter Recruiter @relation(fields: [recruiterId], references: [id], onDelete: Cascade)
+  jobId String @unique
+  job JobLead @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  invitations HiringInvitation[]
+  @@index([recruiterId])
+}
+
+model HiringInvitation {
+  id String @id @default(cuid())
+  cardId String
+  card TalentCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  openingId String
+  opening HiringOpening @relation(fields: [openingId], references: [id], onDelete: Cascade)
+  message String
+  status String @default("pending")
+  contact String?
+  createdAt DateTime @default(now())
+  @@unique([cardId, openingId])
+  @@index([openingId])
 }

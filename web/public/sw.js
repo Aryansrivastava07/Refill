@@ -56,14 +56,18 @@ self.addEventListener('fetch', event => {
 })
 
 self.addEventListener('push', event => {
-  event.waitUntil(self.registration.showNotification('Your Refill queue is ready', {
-    body: 'Open Refill to review your latest matches.',
+  let type
+  try { type = event.data?.json()?.type } catch { /* Legacy digest */ }
+  const match = type === 'match'
+  const follow = type === 'followup'
+  event.waitUntil(self.registration.showNotification(follow ? 'Application follow-ups due' : match ? 'New jobs for you' : 'Your Refill queue is ready', {
+    body: follow ? 'Review outstanding applications in Refill.' : 'Open Refill to review your latest matches.',
     icon: '/icon-192.png',
-    tag: 'refill-morning',
+    tag: follow ? 'refill-followup' : match ? 'refill-match' : 'refill-morning',
   }))
 })
 
 self.addEventListener('notificationclick', event => {
   event.notification.close()
-  event.waitUntil(self.clients.openWindow('/#account/queue'))
+  event.waitUntil(self.clients.openWindow(event.notification.tag === 'refill-followup' ? '/#account/applied' : event.notification.tag === 'refill-match' ? '/#account/home' : '/#account/queue'))
 })

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, ExternalLink, Loader2, Pencil, Sparkles, Trash2, Upload } from 'lucide-react'
+import { showToast } from './Toast'
 import { request } from './lib/api'
 import { Dialog } from './Dialog'
 import type { Lead } from './LiveLeads'
 
-type Resume = { slot: number; name: string }
+type Resume = { slot: number; name: string; matched?: string[]; filenameOnly?: boolean }
 type Field = {
   name: string
   label: string
@@ -68,20 +69,25 @@ function gmailToken() {
   })
 }
 
-export function ResumeLibrary({ onSelect, disabled = false }: { onSelect?: (slot: number, hasFile: boolean) => void, disabled?: boolean }) {
+export function ResumeLibrary({ onSelect, disabled = false, jobId }: { jobId?: string; onSelect?: (slot: number, hasFile: boolean) => void, disabled?: boolean }) {
   const [files, setFiles] = useState<Resume[]>([])
   const [slot, setSlot] = useState(1)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const onSelectRef = useRef(onSelect)
   onSelectRef.current = onSelect
-  async function refresh(activeSlot = slot) {
-    const next = await request<Resume[]>('workspace/resumes')
+  const [suggestion, setSuggestion] = useState<Resume>()
+  async function refresh(activeSlot?: number) {
+    const next = await request<Resume[]>('workspace/resumes' + (jobId && !activeSlot ? '?job=' + encodeURIComponent(jobId) : ''))
+    if (jobId && !activeSlot) setSuggestion(next[0])
+    else setSuggestion(undefined)
+    activeSlot ??= jobId ? next[0]?.slot ?? 1 : 1
+    setSlot(activeSlot)
     setFiles(next)
     onSelectRef.current?.(activeSlot, next.some((r) => r.slot === activeSlot))
   }
   useEffect(() => {
-    void refresh(1).catch((e) => setError(e.message)).finally(() => setBusy(false))
+    void refresh().catch((e) => setError(e.message)).finally(() => setBusy(false))
   }, [])
   async function upload(file?: File) {
     if (!file) return
@@ -109,6 +115,10 @@ export function ResumeLibrary({ onSelect, disabled = false }: { onSelect?: (slot
   const hasSelected = files.some((r) => r.slot === slot)
   return (
     <section className="stitch-subcard" aria-label="Application resumes">
+      {jobId && busy && <small>Comparing saved resumes...</small>}
+      {suggestion && <small className="muted">{suggestion.matched?.length
+        ? 'Suggested ' + suggestion.name + ' based on ' + (suggestion.filenameOnly ? 'filename' : 'PDF content') + ' / ' + suggestion.matched.join(', ')
+        : 'No keyword match. Check the selected resume before sending.'}</small>}
       <fieldset className="stitch-resume-row" disabled={disabled || busy}>
         <label className="stitch-resume-select-wrap">
           <span className="stitch-subcard-label">Application resume</span>
@@ -258,7 +268,7 @@ export function SiteApply({
   const [error, setError] = useState('')
   const path = 'workspace/leads/' + job.id
 
-  async function generateAiMail() {
+  async function generateAiMail(automatic = false) {
     setDrafting(true)
     setDraftError('')
     try {
@@ -267,7 +277,7 @@ export function SiteApply({
         coldEmailBody: string
         provider?: string
         modelUsed?: string
-      }>(path + '/draft-ai', 'POST', {})
+      }>(path + '/draft-ai', 'POST', { kind: 'email', automatic, subject, body: message })
       setSubject(res.coldEmailSubject)
       setMessage(res.coldEmailBody)
       setDraftModel(res.provider === 'profile' ? 'Profile draft' : res.modelUsed || res.provider || 'AI')
@@ -283,7 +293,7 @@ export function SiteApply({
     if (channel !== 'gmail' || !email || autoDrafted.current) return
     if (!isGenericDraft(lead.coldEmailSubject || '', lead.coldEmailBody || '')) return
     autoDrafted.current = true
-    void generateAiMail()
+    void generateAiMail(true)
   }, [channel, email, path])
   useEffect(() => {
     let current = true
@@ -399,7 +409,7 @@ export function SiteApply({
       )}
       {showInlineForm && (
         <>
-          <ResumeLibrary disabled={busy} onSelect={(s, hasFile) => { setSlot(s); setSlotHasResume(hasFile) }} />
+          <ResumeLibrary jobId={job.id} disabled={busy} onSelect={(s, hasFile) => { setSlot(s); setSlotHasResume(hasFile) }} />
           <form className="modal-form" onSubmit={send}>
             {channel === 'gmail' ? (
               <>
@@ -669,6 +679,7 @@ export function ReferralEmail({ lead }: { lead: Lead }) {
     return (
       <button
         onClick={() => {
+          if (lead.referralDmBody) setMessage(lead.referralDmBody)
           setEditing(true)
           if (import.meta.env.VITE_GOOGLE_CLIENT_ID) void loadGoogle().catch((e) => setStatus(e.message))
         }}
@@ -748,6 +759,17 @@ export function ReferralHistory() {
                     {r.role} · {r.company} · {r.status}
                   </summary>
                   <p>{r.recipient}</p>
+                  {r.status !== 'pending' && <label>Referral outcome
+                    <select value={r.status} onChange={async e => {
+                      const status = e.target.value
+                      try {
+                        await request('workspace/career/referrals/' + r.id,'PATCH',{status})
+                        setRows(old => old.map(row => row.id === r.id ? { ...row, status } : row))
+                      } catch (err) { showToast((err as Error).message,'error') }
+                    }}>
+                      {['sent', 'replied', 'referred', 'declined'].map(s => <option key={s}>{s}</option>)}
+                    </select>
+                  </label>}
                   <p>{r.message}</p>
                 </details>
               )))}

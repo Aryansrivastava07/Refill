@@ -409,6 +409,7 @@ export async function extractGroundedProfiles(params: {
 }
 
 async function fetchGeminiGroundedLinkedInContacts(params: {
+  college?: string;
   geminiKey: string;
   company: string;
   role: string;
@@ -429,6 +430,8 @@ async function fetchGeminiGroundedLinkedInContacts(params: {
 
   const prompt = [
     `Find up to 10 current LinkedIn profiles (site:linkedin.com/in) of people working at "${coreCompany}"${locHint ? ` near "${locHint}"` : ''} who are best to ask for a referral or hiring help for "${roleHint}".`,
+    'Prioritize employees who publicly offer referrals. Include exact wording from their headline only when supported by the source.',
+    params.college ? 'Look for alumni of ' + JSON.stringify(params.college) + ' and retain the school name if present in the public headline.' : '',
     'Aim for a mix of:',
     '1. Engineering Managers / Team Leads / Directors (MANAGER)',
     `2. Engineers / ICs in relevant teams matching "${roleHint}" (PEER)`,
@@ -621,7 +624,21 @@ async function fetchGitHubCompanyEmployees(params: {
   return details.filter((item): item is RawContactCandidate => Boolean(item));
 }
 
-function mergeAndRankContacts(candidates: RawContactCandidate[], jobLocation: string): RawContactCandidate[] {
+export function referralPriority(headline: string, role: string, college = '') {
+  const text = ' ' + headline.toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+  const school = college.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const alumni = school.length >= 3 && text.includes(' ' + school + ' ');
+  const offers = /\b(open to (giving )?referrals|happy to refer|offering referrals|dm (me )?for referrals|can refer)\b/.test(text)
+    && !/\b(no|not|cannot)\b/.test(text);
+  const overlap = role.toLowerCase().split(/[^a-z0-9]+/).some(word =>
+    word.length > 2 && !['senior','junior','lead','staff','intern','manager'].includes(word) && text.includes(' ' + word + ' '));
+  return {
+    points: (offers ? 400 : 0) + (alumni ? 200 : 0) + (overlap ? 80 : 0),
+    reasons: [offers && 'Offers referrals', alumni && 'College match', overlap && 'Related role'].filter(Boolean),
+  };
+}
+
+function mergeAndRankContacts(candidates: RawContactCandidate[], jobLocation: string, role: string, college?: string): RawContactCandidate[] {
   const byKey = new Map<string, RawContactCandidate>();
 
   for (const item of candidates) {
@@ -653,7 +670,7 @@ function mergeAndRankContacts(candidates: RawContactCandidate[], jobLocation: st
 
   const locTokens = jobLocation.toLowerCase().split(/[^a-z]+/).filter(t => t.length >= 3);
   const scoreContact = (c: RawContactCandidate) => {
-    let score = 0;
+    let score = referralPriority(c.headline, role, college).points;
     if (c.verifiedProfileUrl && c.linkedinUrl) score += 100;
     if (c.source === 'google_grounded') score += 30;
     if (c.fromOrgMember) score += 15;
@@ -691,6 +708,7 @@ export type ReferralFinderDeps = {
 
 /** Discovers likely referral contacts at a company from verified search grounding and public GitHub data, plus targeted LinkedIn searches. */
 export async function findReferralContacts(input: {
+  college?: string;
   company: string;
   role: string;
   location?: string;
@@ -711,7 +729,7 @@ export async function findReferralContacts(input: {
     candidate: input.candidate,
   });
 
-  const cacheKey = `${cleanCompanyQueryName(company).toLowerCase()}|${role.toLowerCase()}|${location.toLowerCase()}`;
+  const cacheKey = `${input.college?.toLowerCase() || ''}|${cleanCompanyQueryName(company).toLowerCase()}|${role.toLowerCase()}|${location.toLowerCase()}`;
   const cached = !input.refresh ? discoveryCache.get(cacheKey) : undefined;
   let discovery: CachedCompanyDiscovery | undefined = cached && cached.expiresAt > Date.now()
     ? cached
@@ -728,7 +746,7 @@ export async function findReferralContacts(input: {
 
     const [geminiRes, githubContacts] = await Promise.all([
       geminiKey
-        ? runGemini({ geminiKey, company, role, location, fetchImpl: input.deps?.fetchImpl })
+        ? runGemini({ geminiKey, company, role, location, college: input.college, fetchImpl: input.deps?.fetchImpl })
         : Promise.resolve({ contacts: [] as RawContactCandidate[], notice: undefined }),
       runGitHub({ company, role, fetchImpl: input.deps?.fetchImpl }),
     ]);
@@ -737,7 +755,7 @@ export async function findReferralContacts(input: {
     if (geminiRes.contacts.length) sourcesUsed.push('gemini_google_search');
     if (githubContacts.length) sourcesUsed.push('github_users');
 
-    const ranked = mergeAndRankContacts([...geminiRes.contacts, ...githubContacts], location);
+    const ranked = mergeAndRankContacts([...geminiRes.contacts, ...githubContacts], location, role, input.college);
     let notice = geminiRes.notice;
     if (!geminiKey && !ranked.some(c => c.verifiedProfileUrl)) {
       notice = 'Showing verified GitHub engineers & direct LinkedIn searches. Add your Gemini key in Integrations for indexed Google LinkedIn profile discovery.';
@@ -777,7 +795,7 @@ export async function findReferralContacts(input: {
       avatarUrl: raw.avatarUrl,
       source: raw.source,
       verifiedProfileUrl: raw.verifiedProfileUrl,
-      matchReason: raw.matchReason,
+      matchReason: [...referralPriority(raw.headline, role, input.college).reasons, raw.matchReason].join(' / '),
       connectNote: msgs.connectNote,
       dmMessage: msgs.dmMessage,
     };

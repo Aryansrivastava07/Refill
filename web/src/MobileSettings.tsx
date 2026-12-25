@@ -5,7 +5,7 @@ import { request } from './lib/api'
 import { showToast } from './Toast'
 
 const path = 'workspace/integrations/push'
-type Device = { enabled: boolean, publicKey: string | null }
+type Device = { instant?: boolean, enabled: boolean, publicKey: string | null }
 const message = (e: unknown) => e instanceof Error ? e.message : 'Please try again.'
 
 export function MobileSettings({ digestEnabled, time }: { digestEnabled: boolean, time: string }) {
@@ -52,7 +52,7 @@ export function MobileSettings({ digestEnabled, time }: { digestEnabled: boolean
     try {
       if (device.enabled) {
         await request(path, 'DELETE')
-        setDevice({ ...device, enabled: false })
+        setDevice({ ...device, enabled: false, instant: false })
         const registration = await pushRegistration()
         await (await registration.pushManager.getSubscription())?.unsubscribe()
         showToast('Notifications turned off for this device.', 'info')
@@ -86,7 +86,7 @@ export function MobileSettings({ digestEnabled, time }: { digestEnabled: boolean
     : denied ? 'Notifications are blocked. Allow them in site settings and reload.'
     : !device ? error ? '' : 'Checking notification settings…'
     : !device.publicKey ? 'Notifications haven’t been set up on this server yet.'
-    : device.enabled ? digestEnabled ? 'On · First scheduled check after ' + time + ' IST. Alerts stop when this session ends.' : 'On · Enable the morning digest below to receive alerts.'
+    : device.enabled ? digestEnabled ? 'On · First scheduled check after ' + time + ' IST. Alerts stop when this session ends.' : 'On · Choose your alerts below.'
     : 'Off · Turn on alerts to hear when your morning queue has matches.'
 
   return <article className="panel integration-card">
@@ -99,6 +99,19 @@ export function MobileSettings({ digestEnabled, time }: { digestEnabled: boolean
     <div className="integration-foot device-alerts">
       <strong>Notifications on this device</strong>
       <p role="status">{status}</p>
+      {device?.enabled && <label className="digest-toggle">
+        <input type="checkbox" disabled={busy} checked={!!device.instant} onChange={async e => {
+          const instant = e.target.checked
+          setBusy(true)
+          setError('')
+          try {
+            await request(path, 'PATCH', { instant })
+            setDevice({ ...device, instant })
+          } catch (err) { setError(message(err)) }
+          finally { setBusy(false) }
+        }}/>
+        Instant alerts for watchlist openings and matches scoring 80% or higher
+      </label>}
       {error && <p role="alert">{error}</p>}
       {!device && error && <button type="button" onClick={() => setReload(n => n + 1)}>Retry</button>}
       {device && (device.enabled || (device.publicKey && !denied)) &&

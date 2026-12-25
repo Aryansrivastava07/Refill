@@ -96,6 +96,16 @@ jobs:
           fi
           python -m worker.cli crawl --profile="$CRAWL_PROFILE" --source="${SOURCE_PARTITION%%-*}"
 
+      - name: Notify subscribers about strong matches
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [[ -n "$API_BASE_URL" && -n "$CRON_SECRET" ]]; then
+            curl --fail-with-body --silent --show-error --max-time 180 -X POST \
+              -H "X-Cron-Secret: $CRON_SECRET" "${API_BASE_URL%/}/api/cron/match-alerts"
+          fi
+
   morning-digest:
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '*/15 * * * *') ||

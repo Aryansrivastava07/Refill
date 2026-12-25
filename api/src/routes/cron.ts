@@ -4,7 +4,8 @@ import { requireCronSecret } from '../middleware/cronAuth.js';
 import { handle, HttpError } from '../middleware/errorHandler.js';
 import { prisma } from '../lib/prisma.js';
 import { wakeSnoozed } from '../lib/queue.js';
-import { pushDigests } from '../lib/push.js';
+import { matchAlerts } from '../lib/matchAlerts.js';
+import { pushDigests, pushFollowUps } from '../lib/push.js';
 import { digests } from '../lib/telegram.js';
 export const cronRouter = Router();
 cronRouter.use(requireCronSecret);
@@ -16,6 +17,10 @@ for (const deprecatedPath of ['/nightly-crawl', '/fresh-crawl']) {
     });
   });
 }
+
+cronRouter.post('/match-alerts', handle(async (_req, res) => {
+  res.json(await matchAlerts());
+}));
 
 cronRouter.post('/morning-digest', handle(async (_req, res) => {
   await prisma.cronRun.updateMany({ where: { jobType: 'MORNING_DIGEST', status: 'RUNNING', startedAt: { lt: new Date(Date.now() - 6 * 3600000) } }, data: { runningKey: null, status: 'FAILED', finishedAt: new Date(), errorSummary: 'Run timed out.' } });
@@ -33,7 +38,9 @@ cronRouter.post('/morning-digest', handle(async (_req, res) => {
   let fatal = false;
   try {
     await wakeSnoozed();
+    await matchAlerts().catch(() => warnings.push('Match alerts unavailable'));
     const now = new Date();
+    await pushFollowUps(now).catch(() => warnings.push('Follow-up alerts unavailable'));
     const results = await Promise.allSettled([digests(now), pushDigests(now)]);
     results.forEach((channel, index) => {
       const name = index === 0 ? 'Telegram' : 'Web Push';

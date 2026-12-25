@@ -1,4 +1,6 @@
 import { clearLocalDevice, discardShare, sharedPost, type SharedPost } from './lib/mobile'
+import { Insights } from './Insights'
+import { Marketplace } from './Marketplace'
 import { loadGoogle } from './SiteApply'
 import { WorkspaceChat } from './WorkspaceChat'
 import { ReferralHistory } from './SiteApply'
@@ -361,6 +363,8 @@ function Keys({ account, update }: { account: Account, update: (a: Account) => v
   </article>
 }
 const tabSubtitles: Record<string, string> = {
+  insights: 'Track results, choose companies and manage follow-up reminders.',
+  marketplace: 'Explore employer postings and control who can discover you.',
   queue: 'Swipe right to prepare an application, or left to skip.',
   missed: 'Unapplied openings stay here for one month after closing.',
   picked: 'Your picks, ready for applications and recruiter outreach.',
@@ -373,7 +377,7 @@ const tabSubtitles: Record<string, string> = {
   integrations: 'Manage the mobile app, notifications, Telegram, Gemini, resumes and your morning digest.',
 }
 export function Personal({ tab, dark, onToggleDark, session }: { tab: string; dark: boolean; onToggleDark: () => void; session: 'unknown' | 'guest' | 'member' }) {
-  const isLeadTab = ['queue', 'leads', 'social', 'review', 'picked', 'missed', 'applied'].includes(tab)
+  const isLeadTab = ['home', 'queue', 'leads', 'social', 'review', 'picked', 'missed', 'applied'].includes(tab)
   const leadsPath = tab === 'queue' ? 'workspace/leads?view=morning'
     : isLeadTab && tab !== 'leads' ? 'workspace/leads?view=' + tab : 'workspace/leads'
   const [account, setAccount] = useState<Account | null>(null)
@@ -505,7 +509,7 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
         <div className="stitch-page-head">
           <div>
             <div className="eyebrow">{account?.name || 'Personal'} workspace</div>
-            <h1>{tab === 'extension' ? 'Chrome extension' : tab === 'review' ? 'Needs review' : tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'missed' ? 'Missed' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1>
+            <h1>{tab === 'insights' ? 'Insights' : tab === 'marketplace' ? 'Marketplace' : tab === 'home' ? 'Welcome, ' + account?.name.split(' ')[0] : tab === 'extension' ? 'Chrome extension' : tab === 'review' ? 'Needs review' : tab === 'chat' ? 'Job chat' : tab === 'referrals' ? 'Referral requests' : tab === 'missed' ? 'Missed' : tab === 'picked' ? 'Picked by you' : tab === 'queue' ? 'Morning queue' : tab === 'applied' ? 'Applied jobs' : tab === 'social' ? 'Social leads' : current.title}</h1>
             <p className="stitch-page-sub">{tabSubtitles[tab] || ''}</p>
           </div>
           {tab === 'integrations' && <a className="button extension-link" href="#account/extension">Chrome extension</a>}
@@ -513,7 +517,7 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
             {(tab === 'picked' || tab === 'leads') && <a className="button" href="#account/missed">Missed</a>}
             {(tab === 'leads' || tab === 'queue') && <a className="button" href="#account/review">Needs review</a>}
             {tab === 'review' && <a className="button" href="#account/profile">Check profile</a>}
-            {(tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
+            {(tab === 'home' || tab === 'queue' || tab === 'leads') && <button type="button" disabled={refreshing} onClick={refreshMatches}>{refreshing ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}{refreshing ? 'Refreshing…' : 'Refresh matches'}</button>}
             {tab === 'applied' && leads.length > 0 && <button type="button" onClick={async () => {
               if (!window.confirm('Clear application history? Applied jobs will stay out of the queue.')) return
               try { await request('workspace/history/clear', 'POST'); setLeads([]) } catch (e) { showToast(message(e), 'error') }
@@ -522,7 +526,7 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
           </div>}
         </div>
       ) : null}
-      {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin" /><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button type="button" onClick={() => setReload(n => n + 1)}>Retry</button></div> : tab === 'chat' ? <WorkspaceChat /> : tab === 'referrals' ? <ReferralHistory /> : tab === 'extension' ? <ExtensionSetup /> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account!} update={setAccount} /><Connections /></div> : <>
+      {loading ? <section className="panel loader-card" role="status"><Loader2 size={22} className="spin" /><span>Loading workspace…</span></section> : error ? <div className="panel"><p role="alert">{error}</p><button type="button" onClick={() => setReload(n => n + 1)}>Retry</button></div> : tab === 'insights' ? <Insights/> : tab === 'marketplace' ? <Marketplace email={account!.email}/> : tab === 'chat' ? <WorkspaceChat /> : tab === 'referrals' ? <ReferralHistory /> : tab === 'extension' ? <ExtensionSetup /> : tab === 'integrations' ? <div className="integration-grid"><Keys account={account!} update={setAccount} /><Connections /></div> : <>
         {tab !== 'profile' && !hasKey && <p className="key-hint"><a className="textlink" href="#account/integrations">Connect your Gemini key</a> (or configure <code>GEMINI_API_KEY</code> in <code>.env</code>) to parse resumes, capture social leads, and build tailored CVs.</p>}
         {tab === 'profile' ? <Resume profile={profile} update={setProfile} hasKey={hasKey} savedName={savedName} setSavedName={setSavedName} /> : <>{(capture || shared) &&
           <Dialog title={shared ? 'Review shared post' : 'Add Reel or Job URL'} close={closeCapture}
@@ -544,7 +548,7 @@ export function Personal({ tab, dark, onToggleDark, session }: { tab: string; da
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
         >
-          <LiveLeads missed={tab === 'missed'} review={tab === 'review'} picked={tab === 'picked'} key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id, status) => setLeads(old => old.map(l => l.jobLead.id === id ? { ...l, status, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null } : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill} />
+          <LiveLeads home={tab === 'home'} missed={tab === 'missed'} review={tab === 'review'} picked={tab === 'picked'} key={tab} social={tab === 'social'} applied={tab === 'applied'} hasKey={hasKey} candidateSkills={profile?.parsedJson?.skills} leads={leads} queue={tab === 'queue'} update={(id, status) => setLeads(old => old.map(l => l.jobLead.id === id ? { ...l, status, outcome: status === 'QUEUED' ? null : l.outcome, appliedAt: status === 'APPLIED' ? new Date().toISOString() : null } : l))} replace={updated => setLeads(old => old.map(l => l.jobLead.id === updated.jobLead.id ? updated : l))} remove={id => setLeads(old => old.filter(l => l.jobLead.id !== id))} onAddSkill={addProfileSkill} />
         </motion.div></>}
       </>}
       {account && <ApplyBotWidget jobs={leads.map(l => ({ id: l.jobLead.id, role: l.jobLead.role, company: l.jobLead.company, summary: l.jobLead.summary }))} />}

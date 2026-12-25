@@ -10,6 +10,8 @@ const baseTabs = [
 ]
 
 const secondaryPersonalTabs = [
+  { id: 'insights', title: 'Insights' },
+  { id: 'marketplace', title: 'Marketplace' },
   { id: 'missed', title: 'Missed' },
   { id: 'review', title: 'Needs review' },
   { id: 'social', title: 'Social leads' },
@@ -79,6 +81,7 @@ export function AppHeader({
 
   const prefix = personal ? '#account/' : '#'
   const inWorkspace = Boolean(tab)
+  const primaryTabs = personal ? [{ id: 'home', title: 'Home' }, ...baseTabs] : baseTabs
   const moreItems = personal ? secondaryPersonalTabs : secondaryDemoTabs
   const moreActive = moreItems.some(t => t.id === tab)
   const initials = (userName || '').trim()
@@ -105,7 +108,7 @@ export function AppHeader({
           </nav>
         ) : (
           <nav aria-label="Workspace navigation" className="stitch-nav-bar">
-            {baseTabs.map(item => {
+            {primaryTabs.map(item => {
               const active = tab === item.id
               return (
                 <a
@@ -207,7 +210,7 @@ export function AppHeader({
           </button>
 
           {!inWorkspace ? (
-            <a className="stitch-btn-primary pill-btn btn-compact" href="#account/queue">
+            <a className="stitch-btn-primary pill-btn btn-compact" href="#account/home">
               {session === 'member' ? 'Open Workspace' : session === 'guest' ? 'Sign In' : 'Open Workspace'}
             </a>
           ) : (
@@ -244,7 +247,7 @@ export function AppHeader({
             transition={{ duration: 0.18 }}
           >
             <div className="stitch-mobile-links">
-              {[...baseTabs, { id: 'discover', title: 'Open Roles', isDiscover: true }, ...moreItems].map(item => (
+              {[...primaryTabs, { id: 'discover', title: 'Open Roles', isDiscover: true }, ...moreItems].map(item => (
                 <a
                   key={item.id}
                   href={'isDiscover' in item ? '#discover' : prefix + item.id}

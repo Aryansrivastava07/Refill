@@ -7,6 +7,7 @@ import { prisma } from '../lib/prisma.js';
 import { botCall, effectiveWebhookOrigin, effectiveWebhookSecret, getBotUsername, isTelegramPollingEnabled } from '../lib/telegram.js';
 import { HttpError, handle } from '../middleware/errorHandler.js';
 import { encryptSecret } from '../lib/crypto.js';
+import { alertsEnabled, withAlerts } from '../lib/matchAlerts.js';
 import { deviceHash, subscriptionSchema, vapidConfig } from '../lib/push.js';
 
 export const codeHash = (code: string) => createHmac('sha256', Buffer.from(env.ENCRYPTION_KEY, 'hex')).update('telegram:' + code).digest('hex');
@@ -16,9 +17,22 @@ export const integrations = Router();
 integrations.get('/push', handle(async (_req, res) => {
   const vapid = vapidConfig();
   const device = vapid && await prisma.pushDevice.findFirst({
-    where: { sessionHash: res.locals.sessionHash }, select: { endpointHash: true },
+    where: { sessionHash: res.locals.sessionHash }, select: { endpointHash: true, subscriptionEnc: true },
   });
-  res.json({ publicKey: vapid?.publicKey ?? null, enabled: Boolean(device) });
+  res.json({ publicKey: vapid?.publicKey ?? null, enabled: Boolean(device), instant: device ? alertsEnabled(device.subscriptionEnc) : false });
+}));
+
+integrations.patch('/push', express.json({ limit: '1kb' }), handle(async (req, res) => {
+  const { instant } = z.object({ instant: z.boolean() }).parse(req.body);
+  const sessionHash = res.locals.sessionHash;
+  const device = await prisma.pushDevice.findFirst({ where: { sessionHash } });
+  if (!device) throw new HttpError(409, 'Enable notifications on this device first.');
+  const result = await prisma.pushDevice.updateMany({
+    where: { sessionHash, endpointHash: device.endpointHash, subscriptionEnc: device.subscriptionEnc },
+    data: { subscriptionEnc: withAlerts(device.subscriptionEnc, instant ? Date.now() : null) },
+  });
+  if (!result.count) throw new HttpError(409, 'Device settings changed. Please retry.');
+  res.sendStatus(204);
 }));
 
 integrations.put('/push', express.json({ limit: '8kb' }), handle(async (req, res) => {

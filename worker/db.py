@@ -477,11 +477,12 @@ class WorkerDB:
         with self.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    """SELECT id FROM "IngestionTask"
+                    """SELECT "createdAt" FROM "IngestionTask"
                        WHERE id = %s AND "userId" = %s AND status = 'PROCESSING' AND attempts = %s FOR UPDATE""",
                     (task["id"], user_id, task["attempts"]),
                 )
-                if not cur.fetchone():
+                task_row = cur.fetchone()
+                if not task_row:
                     raise RuntimeError("Extraction task is no longer assigned to this worker.")
                 new_id = _generate_cuid()
                 vec_value = _vector_literal(job.embedding)
@@ -506,7 +507,7 @@ class WorkerDB:
                       %s, %s, %s, %s,
                       %s, %s, %s, %s,
                       %s, %s, %s, %s,
-                      %s, %s, %s, 'UNKNOWN'::"LinkStatus", %s::vector, NOW(), NOW()
+                      %s, %s, %s, 'UNKNOWN'::"LinkStatus", %s::vector, %s, NOW()
                     )
                     ON CONFLICT ("scopeKey", "dedupeKey") DO UPDATE SET
                       "deadline" = COALESCE(EXCLUDED."deadline", "JobLead"."deadline"),
@@ -541,7 +542,7 @@ class WorkerDB:
                         job.experience_text, job.salary_min_lpa, job.salary_max_lpa, job.compensation,
                         job.skills, job.summary, job.raw_source_text, job.eligibility,
                         job.deadline, job.recruiter_email, job.is_india_eligible, job.india_cities,
-                        job.posted_at, now, now, vec_value,
+                        job.posted_at, now, now, vec_value, task_row[0],
                     ),
                 )
                 lead_id = cur.fetchone()[0]

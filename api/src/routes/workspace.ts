@@ -6,6 +6,8 @@ import { buildCandidateEmbeddingText, generateEmbedding, toPgVectorLiteral } fro
 import { verifyTailoredCv } from '../lib/cvVerifier.js';
 import { buildCanonicalLatexPreview, checkAtsParseability } from '../lib/atsChecker.js';
 import { fallbackLeadFromSource, isSharedPostUrl } from '../lib/publicPost.js';
+import { syncFreshJobs } from '../lib/freshJobs.js';
+import { duplicateIndex } from '../lib/opportunities.js';
 import { jobDetails } from '../lib/jobDetails.js';
 import { leadKey } from '../lib/leadKey.js';
 import { mergeCandidateSkill, rank } from '../lib/matching.js';
@@ -21,12 +23,16 @@ import { fileSchema, resumePart } from '../lib/uploads.js';
 import { handle, HttpError } from '../middleware/errorHandler.js';
 import { requireUser } from './auth.js';
 
+import { marketplace } from './marketplace.js';
+import { career } from './career.js';
 import { chat } from './chat.js';
 import { applications } from './applications.js';
 import { extensionSettings } from './extension.js';
 import { integrations } from './integrations.js';
 export const workspace = Router();
 workspace.use(requireUser);
+workspace.use('/marketplace', marketplace);
+workspace.use('/career', career);
 workspace.use('/chat',chat);
 workspace.use(applications);
 workspace.use('/integrations/extension', extensionSettings);
@@ -369,7 +375,7 @@ workspace.post('/cv', aiLimit, express.json({ limit: '2kb' }), handle(async (req
 const leadSelect = {
   receipt: true, outcome: true, emailDispatch: true, status: true, appliedAt: true, matchScore: true, matchReason: true, coldEmailSubject: true, coldEmailBody: true, referralDmBody: true,
   jobLead: { select: {
-    ownerId: true, postedAt: true, discoveryExcluded: true, boardKey: true, rawSourceText: true, summary: true, experienceText: true, compensation: true,
+    createdAt: true, ownerId: true, postedAt: true, discoveryExcluded: true, boardKey: true, rawSourceText: true, summary: true, experienceText: true, compensation: true,
     isIndiaEligible: true, normalizedRole: true, minYearsExp: true, maxYearsExp: true, salaryMinLpa: true, salaryMaxLpa: true,
     id: true, company: true, role: true, location: true, sourceType: true, sourceUrl: true, applyUrl: true, skills: true,
     linkStatus: true, attribution: true, eligibility: true, deadline: true, recruiterEmail: true, workMode: true, experienceLevel: true,
@@ -383,8 +389,37 @@ workspace.get('/leads/:id/source', handle(async (req, res) => {
   if (!item) throw new HttpError(404, 'Lead not found.');
   res.json({ text: item.jobLead.rawSourceText || '' });
 }));
+workspace.get('/hiring-posts', handle(async (_req, res) => {
+  const firstSeenAt = { gte: new Date(Date.now() - 30 * 86400000) };
+  const [linkedin, telegram] = await Promise.all([
+    prisma.discoveryObservation.findMany({
+      where: { channel: 'hidden:linkedin', firstSeenAt },
+      orderBy: { firstSeenAt: 'desc' }, take: 80,
+    }),
+    // Only public crawler observations. Private forwards never enter this table.
+    prisma.discoveryObservation.findMany({
+      where: { channel: { startsWith: 'telegram:' }, firstSeenAt, decision: 'canonical_candidate' },
+      orderBy: { firstSeenAt: 'desc' }, take: 300,
+    }),
+  ]);
+  res.json([...linkedin, ...telegram].flatMap(({ url, firstSeenAt, payload, channel }) => {
+    const post = z.object({ title: z.string(), description: z.string() }).safeParse(payload);
+    if (!post.success) return [];
+    const { title, description } = post.data;
+    if (channel.startsWith('telegram:')) {
+      if (!/^https:\/\/t\.me\/\w+\/\d+$/.test(url)) return [];
+      const text = title + ' ' + description;
+      if (!/\b(founder|cofounder|engineering manager|recruiter|talent acquisition)\b/i.test(text) ||
+          !/\b(hiring|join (our|my) team|open positions?)\b/i.test(text) ||
+          /\b(no longer hiring|not hiring|position filled|applications closed)\b/i.test(text)) return [];
+    } else if (!/^https:\/\/(?:[a-z]+\.)?linkedin\.com\/posts\//i.test(url)) return [];
+    return [{ url, firstSeenAt, title, description: description.slice(0, 1500) }];
+  }).sort((a,b) => b.firstSeenAt.getTime() - a.firstSeenAt.getTime()).slice(0, 80));
+}));
+
 workspace.get('/leads', handle(async (req, res) => {
   const userId = res.locals.user.id;
+  const home = req.query.view === 'home';
   const morning = req.query.view === 'morning';
   const social = req.query.view === 'social';
   const applied = req.query.view === 'applied';
@@ -392,9 +427,13 @@ workspace.get('/leads', handle(async (req, res) => {
   const review = req.query.view === 'review';
   const now = new Date();
   await wakeSnoozed(userId);
+  if (home) await syncFreshJobs(userId, new Date(now.getTime() - 7 * 86400000), now, true);
   const missed = req.query.view === 'missed';
   const active = { linkStatus: { not: 'EXPIRED' as const }, OR: [{ deadline: null }, { deadline: { gt: now } }] };
-  const where = missed ? {
+  const where = home ? { userId, historyHidden: false, OR: [
+    { status: 'APPLIED' as const },
+    { status: { in: ['QUEUED', 'PICKED'] as ('QUEUED' | 'PICKED')[] }, jobLead: active },
+  ] } : missed ? {
     userId, historyHidden: false, status: { notIn: ['APPLIED', 'SKIPPED'] as ('APPLIED' | 'SKIPPED')[] },
     jobLead: { OR: [{ deadline: { lte: now } }, { linkStatus: 'EXPIRED' as const }] },
   } : social ? { userId, historyHidden: false, jobLead: { ...active, ownerId: userId } }
@@ -412,18 +451,27 @@ workspace.get('/leads', handle(async (req, res) => {
   const history = missed || social || applied || picked;
   const hasLegacyScore = rows.some(item => item.status === 'QUEUED' && !item.emailDispatch &&
     /\bSkills \d+\/50\b/.test(item.matchReason || '') && availableForMatching(item.jobLead, now));
-  if (!history && profile && (!rows.length || hasLegacyScore)) {
+  if (!history && !home && profile && (!rows.length || hasLegacyScore)) {
     await syncUserQueue(userId, { skipAi: true });
     rows = await prisma.queueItem.findMany({ where, select: leadSelect, orderBy: queueOrder });
   }
 
   // Saved items remain accessible even if a later profile edit disqualifies them.
-  const results = history ? rows.map(row => reassess(row, candidate, now))
+  const results = home ? rows.map(row => reassess(row, candidate, now))
+    .filter(row => row.status !== 'QUEUED' || row.jobLead.ownerId || row.decision === 'eligible')
+    : history ? rows.map(row => reassess(row, candidate, now))
     : review ? rows.filter(row => availableForMatching(row.jobLead, now))
         .map(row => reassess(row, candidate, now)).filter(row => row.decision === 'review')
     : currentRecommendations(rows, candidate, now);
   const selected = morning ? morningSelection(results) : results;
-  res.json(selected.map(item => ({ ...item, jobLead: jobDetails(item.jobLead) })));
+  const plan = await prisma.careerPlan.findUnique({ where: { userId }, select: { followUpDays: true } });
+  const duplicates = duplicateIndex(home ? rows : await prisma.queueItem.findMany({
+    where: { userId, historyHidden: false },
+    select: { status: true, jobLead: { select: {
+      id: true, company: true, role: true, location: true, sourceType: true, applyUrl: true,
+    } } },
+  }));
+  res.json(selected.map(item => ({ ...item, followUpDays: plan?.followUpDays ?? 5, duplicate: duplicates(item.jobLead.id, item.jobLead), jobLead: jobDetails(item.jobLead) })));
 }));
 workspace.post('/answer-question', aiLimit, express.json({ limit: '24kb' }), handle(async (req, res) => {
   res.json(await answerApplicationQuestion(res.locals.user.id, req.body));
@@ -506,6 +554,7 @@ workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req
   const savedLead = await prisma.jobLead.upsert({
     where: { scopeKey_dedupeKey: { scopeKey: userId, dedupeKey } },
     create: {
+      createdAt: source?.createdAt,
       ownerId: userId,
       scopeKey: userId,
       dedupeKey,
@@ -529,6 +578,7 @@ workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req
     },
     update: {
       ...requirements,
+      recruiterEmail: item.recruiterEmail ?? undefined,
       deadline: item.deadline ?? undefined,
       summary: item.summary ?? undefined,
       compensation: item.compensation ?? undefined,
@@ -541,12 +591,13 @@ workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req
 
   const match = rank(savedLead, candidateForRank(user.profile));
   const fallback = basicDraft(savedLead, user.profile?.fullName || user.name);
-  await prisma.queueItem.upsert({
+  const queued = await prisma.queueItem.upsert({
+    select: leadSelect,
     where: { userId_jobLeadId: { userId, jobLeadId: savedLead.id } },
     create: { userId, jobLeadId: savedLead.id, ...match, status: 'QUEUED', ...fallback },
     update: match,
   });
-  res.json({ id: savedLead.id, ...match });
+  res.json({ id: savedLead.id, ...match, lead: { ...queued, jobLead: jobDetails(queued.jobLead) } });
 }));
 workspace.post('/leads', aiLimit, body, handle(async (req, res) => {
   const userId = res.locals.user.id;
@@ -642,7 +693,7 @@ workspace.patch('/leads/:id', express.json({ limit: '1kb' }), handle(async (req,
     userId: res.locals.user.id, jobLeadId: String(req.params.id),
     jobLead: { linkStatus: { not: 'EXPIRED' }, OR: [{ deadline: null }, { deadline: { gt: new Date() } }] },
   }, data: {
-    status, appliedAt: status === 'APPLIED' ? new Date() : null, snoozedUntil: status === 'SNOOZED' ? new Date(Date.now() + 86400000) : null,
+    status, ...(status === 'QUEUED' ? { outcome: null } : {}), appliedAt: status === 'APPLIED' ? new Date() : null, snoozedUntil: status === 'SNOOZED' ? new Date(Date.now() + 86400000) : null,
   } });
   if (!result.count) throw new HttpError(404, 'Lead not found.');
   res.sendStatus(204);
@@ -674,6 +725,7 @@ workspace.post('/referrals/search', referralLimit, express.json({ limit: '8kb' }
     company: z.string().trim().min(1).max(120),
     role: z.string().trim().min(1).max(160),
     location: z.string().trim().max(120).optional(),
+    college: z.string().trim().max(120).optional(),
     refresh: z.boolean().optional(),
   }).strict().parse(req.body);
 
@@ -683,6 +735,7 @@ workspace.post('/referrals/search', referralLimit, express.json({ limit: '8kb' }
       where: { id: userId },
       select: {
         name: true,
+        careerPlan: { select: { college: true } },
         profile: { select: { fullName: true, experienceLevel: true, yearsOfExperience: true, skills: true, parsedJson: true } },
       },
     }),
@@ -698,6 +751,7 @@ workspace.post('/referrals/search', referralLimit, express.json({ limit: '8kb' }
     company: input.company,
     role: input.role,
     location: input.location,
+    college: input.college || user?.careerPlan?.college,
     refresh: input.refresh,
     geminiKey,
     candidate: user ? {

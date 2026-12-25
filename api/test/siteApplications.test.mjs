@@ -32,7 +32,7 @@ test('greenhouseBoard checks employer keys across standard and EU Greenhouse ori
 test('Gmail application records the provider receipt only after acceptance', async (t) => {
   const item = {
     id: 'queue',
-    status: 'PICKED',
+    status: 'QUEUED',
     emailDispatch: null,
     jobLead: {
       company: 'Fixture',
@@ -92,7 +92,7 @@ test('Gmail application records the provider receipt only after acceptance', asy
     });
   assert.equal((await send()).status, 502);
   assert.equal(item.emailDispatch, null);
-  assert.equal(item.status, 'PICKED');
+  assert.equal(item.status, 'QUEUED');
   accepted = true;
   assert.equal((await send()).status, 200);
   assert.equal(item.status, 'APPLIED');
@@ -119,21 +119,26 @@ test('generateOutreachDraftWithMeta falls back from Gemini to Groq/lightweight a
   };
 
   const groqUsed = await generateOutreachDraftWithMeta({
+    rewrite: { kind: 'referral', body: 'Would you refer me?' },
     geminiKey: 'bad-key',
     candidateName: 'Aryan Srivastava',
     profile,
     job,
     deps: {
       runGemini: async () => { throw new Error('Gemini quota reached'); },
-      runFallback: async () => ({
-        provider: 'groq',
-        modelUsed: 'llama-3.1-8b-instant (groq)',
-        data: {
-          coldEmailSubject: 'Full Stack Engineer — TypeScript & React (3+ yrs)',
-          coldEmailBody: 'Hi Acme Labs team,\n\nI built Referfill AI using TypeScript, React, and PostgreSQL...',
-          referralDmBody: 'Hi! Would love to connect about the Full Stack Software Engineer role at Acme Labs.',
-        },
-      }),
+      runFallback: async ({ userPrompt, systemPrompt }) => {
+        assert.deepEqual(JSON.parse(userPrompt).rewrite, { kind: 'referral', body: 'Would you refer me?' });
+        assert.match(systemPrompt, /Rewrite the selected draft/);
+        return {
+          provider: 'groq',
+          modelUsed: 'llama-3.1-8b-instant (groq)',
+          data: {
+            coldEmailSubject: 'Full Stack Engineer — TypeScript & React (3+ yrs)',
+            coldEmailBody: 'Hi Acme Labs team,\n\nI built Referfill AI using TypeScript, React, and PostgreSQL...',
+            referralDmBody: 'Hi! Would love to connect about the Full Stack Software Engineer role at Acme Labs.',
+          },
+        };
+      },
     },
   });
   assert.equal(groqUsed.provider, 'groq');

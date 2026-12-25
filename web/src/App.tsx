@@ -27,7 +27,7 @@ function sanitizeMetric<T extends { url: string }>(event: T): T {
 
 function route() {
   const id = location.hash.slice(1)
-  if (id === 'discover' || id === 'account/chat' || id === 'account/referrals' || id === 'account/missed' || id === 'account/picked' || id === 'account/social' || id === 'account/review' || id === 'account/extension') return id
+  if (id === 'account/insights' || id === 'account/marketplace' || id === 'account/home' || id === 'discover' || id === 'account/chat' || id === 'account/referrals' || id === 'account/missed' || id === 'account/picked' || id === 'account/social' || id === 'account/review' || id === 'account/extension') return id
   if (id.startsWith('account/') && tabs.some(tab => 'account/' + tab.id === id)) return id
   return tabs.some(tab => tab.id === id) ? id : ''
 }

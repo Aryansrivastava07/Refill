@@ -1,3 +1,4 @@
+import { prepareAnswers, resumeFit, resumeText } from '../lib/applicationPrep.js';
 import express, { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -14,7 +15,19 @@ const limit = rateLimit({ windowMs: 60000, limit: 12, keyGenerator: (_req, res) 
 const slotSchema = z.coerce.number().int().min(1).max(5);
 applications.get(
   '/resumes',
-  handle(async (_req, res) => {
+  handle(async (req, res) => {
+    const userId = res.locals.user.id;
+    if (typeof req.query.job === 'string') {
+      const { jobLead } = await getItem(userId, req.query.job);
+      const resumes = await prisma.applicationResume.findMany({ where: { userId }, orderBy: { slot: 'asc' } });
+      const ranked = [];
+      for (const { slot, name, content } of resumes) {
+        const text = await resumeText(content).catch(() => '');
+        ranked.push({ slot, name, ...resumeFit(jobLead, text || name), filenameOnly: !text.trim() });
+      }
+      res.json(ranked.sort((a, b) => b.score - a.score));
+      return;
+    }
     res.json(
       await prisma.applicationResume.findMany({
         where: { userId: res.locals.user.id },
@@ -152,6 +165,7 @@ applications.post(
     const profile = await prisma.candidateProfile.findUnique({
       where: { userId },
       select: {
+        skills: true, yearsOfExperience: true,
         fullName: true,
         email: true,
         phone: true,
@@ -164,6 +178,7 @@ applications.post(
     const fields = board ? await greenhouseFields(board.endpoint) : await withForm(url!, inspectForm);
     const defaults = profile
       ? {
+          ...prepareAnswers(fields, profile, item.jobLead),
           first_name: profile.fullName.split(' ')[0],
           last_name: profile.fullName.split(' ').slice(1).join(' '),
           name: profile.fullName,
@@ -310,12 +325,17 @@ applications.patch(
   '/leads/:id/outcome',
   json,
   handle(async (req, res) => {
-    const { outcome } = z.object({ outcome: z.enum(['Interview', 'Offer', 'Not selected']) }).parse(req.body);
-    const result = await prisma.queueItem.updateMany({
-      where: { userId: res.locals.user.id, jobLeadId: String(req.params.id), status: 'APPLIED' },
-      data: { outcome },
+    const { outcome } = z.object({ outcome: z.enum(['Followed up', 'Replied', 'Interview', 'Offer', 'Not selected']).nullable() }).parse(req.body);
+    const userId = res.locals.user.id;
+    const jobLeadId = String(req.params.id);
+    const item = await prisma.queueItem.findUnique({
+      where: { userId_jobLeadId: { userId, jobLeadId } }, select: { id: true, status: true, outcome: true },
     });
-    if (!result.count) throw new HttpError(404, 'Applied job not found.');
+    if (item?.status !== 'APPLIED') throw new HttpError(404, 'Applied job not found.');
+    if (item.outcome !== outcome) await prisma.queueItem.update({
+      where: { id: item.id, userId, status: 'APPLIED', outcome: item.outcome },
+      data: { outcome, updates: { create: { stage: outcome || 'Submitted' } } },
+    });
     res.sendStatus(204);
   }),
 );
@@ -335,7 +355,7 @@ applications.put(
         userId: res.locals.user.id,
         jobLeadId: String(req.params.id),
         emailDispatch: null,
-        status: 'PICKED',
+        status: { not: 'APPLIED' },
       },
       data: draft,
     });
@@ -347,6 +367,7 @@ applications.put(
 applications.post(
   '/leads/:id/draft-ai',
   limit,
+  json,
   handle(async (req, res) => {
     const userId = res.locals.user.id;
     const jobLeadId = String(req.params.id);
@@ -361,22 +382,39 @@ applications.post(
       }),
     ]);
     if (!item) throw new HttpError(404, 'Job not found.');
+    const { kind, subject, body, automatic } = z.object({
+      automatic: z.boolean().optional(),
+      kind: z.enum(['email', 'referral']).default('email'),
+      subject: z.string().max(200).optional(),
+      body: z.string().max(16000).optional(),
+    }).parse(req.body ?? {});
+    const email = kind === 'email';
     const generated = await generateOutreachDraftWithMeta({
+      rewrite: {
+        kind,
+        subject: email ? subject ?? item.coldEmailSubject ?? '' : undefined,
+        body: body ?? (email ? item.coldEmailBody : item.referralDmBody) ?? '',
+      },
       geminiKey: resolveKey(user.geminiApiKeyEnc),
       candidateName: user.name,
       profile: user.profile,
       job: item.jobLead,
     });
-    if (!item.emailDispatch && item.status !== 'APPLIED') {
-      await prisma.queueItem.updateMany({
-        where: { id: item.id, emailDispatch: null, status: { not: 'APPLIED' } },
-        data: {
-          coldEmailSubject: generated.coldEmailSubject,
-          coldEmailBody: generated.coldEmailBody,
-          referralDmBody: generated.referralDmBody,
-        },
-      });
+    if (generated.provider === 'profile' && !automatic) {
+      throw new HttpError(503, 'AI is unavailable. Your draft is unchanged. Check your AI settings or retry later.');
     }
+    const updated = await prisma.queueItem.updateMany({
+      where: {
+        id: item.id, emailDispatch: null, status: { not: 'APPLIED' },
+        ...(email ? { coldEmailSubject: item.coldEmailSubject, coldEmailBody: item.coldEmailBody }
+          : { referralDmBody: item.referralDmBody }),
+      },
+      data: email ? {
+        coldEmailSubject: generated.coldEmailSubject,
+        coldEmailBody: generated.coldEmailBody,
+      } : { referralDmBody: generated.referralDmBody },
+    });
+    if (!updated.count) throw new HttpError(409, 'This application changed. Reload before rewriting.');
     res.json(generated);
   }),
 );

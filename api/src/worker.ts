@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { env } from './config/env.js';
+import { matchAlerts } from './lib/matchAlerts.js';
 import { prisma } from './lib/prisma.js';
 
 // The API handles Telegram polling. This process handles local scheduling.
@@ -21,6 +22,7 @@ async function nightlyCrawl() {
         resolve();
       });
     });
+    await matchAlerts().catch(() => console.error('Match alerts deferred to scheduled check'));
   }
 }
 

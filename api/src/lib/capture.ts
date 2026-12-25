@@ -158,7 +158,7 @@ export async function enqueueReelExtractionTask(
   const { task, start } = await prisma.$transaction(async tx => {
     // Serialize repeated shares from the same account while a Reel is still pending.
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
-    const select = { id: true, status: true } as const;
+    const select = { id: true, status: true, createdAt: true } as const;
     const active = await tx.ingestionTask.findFirst({
       where: {
         userId, taskType: 'REEL_EXTRACT', status: { in: ['PENDING', 'PROCESSING'] },
@@ -176,7 +176,7 @@ export async function enqueueReelExtractionTask(
   });
   if (start) {
     void captureLead(userId, { url, text: content.text }, {
-      telegram: Boolean(payload.telegramChatId), sourceAnchor: payload.sourceAnchor, taskId: task.id,
+      telegram: Boolean(payload.telegramChatId), sourceAnchor: payload.sourceAnchor, taskId: task.id, receivedAt: task.createdAt,
     }).catch(async () => {
       await prisma.ingestionTask.updateMany({
         where: { id: task.id, status: 'PROCESSING', attempts: 0 },
@@ -303,8 +303,9 @@ export async function enrichSharedLead(
 export async function captureLead(
   userId: string,
   input: z.infer<typeof captureSchema>,
-  options: boolean | { telegram?: boolean; sourceAnchor?: string; taskId?: string } = false,
+  options: boolean | { telegram?: boolean; sourceAnchor?: string; taskId?: string; receivedAt?: Date } = false,
 ): Promise<CaptureResult> {
+  const receivedAt = (typeof options === 'object' && options.receivedAt) || new Date();
   const telegram = typeof options === 'boolean' ? options : Boolean(options.telegram);
   const explicitAnchor = typeof options === 'object' ? options.sourceAnchor : undefined;
 
@@ -391,7 +392,7 @@ export async function captureLead(
     const saved = { ...data, dedupeKey: resolvedKey };
     const lead = await tx.jobLead.upsert({
       where: { scopeKey_dedupeKey: { scopeKey: userId, dedupeKey: resolvedKey } },
-      create: saved,
+      create: { ...saved, createdAt: receivedAt },
       update: { ...saved, deadline: saved.deadline ?? undefined, applyUrl: saved.applyUrl || undefined },
     });
     await tx.queueItem.upsert({
@@ -409,5 +410,7 @@ export async function captureLead(
     return lead.id;
   });
 
+  void import('./matchAlerts.js').then(({ matchAlerts }) => matchAlerts(userId))
+    .catch(() => console.warn('[capture] Match alert deferred'));
   return { id, aiUsed, warning: aiUsed ? undefined : warning };
 }

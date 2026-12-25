@@ -91,3 +91,31 @@ export async function pushDigests(now = new Date(), send = webpush.sendNotificat
   }
   return stats;
 }
+
+export async function pushFollowUps(now: Date, send = webpush.sendNotification, vapidDetails = vapidConfig()) {
+  if (!vapidDetails) return;
+  const ist = new Date(now.getTime() + 19800000).toISOString();
+  const day = ist.slice(0, 10);
+  if (ist.slice(11, 16) < '09:00') return;
+  const due = { reminders: true, OR: [{ lastReminderDay: null }, { lastReminderDay: { lt: day } }] };
+  const plans = await prisma.careerPlan.findMany({ where: due });
+  for (const plan of plans) {
+    const userId = plan.userId;
+    const item = await prisma.queueItem.findFirst({ where: {
+      userId, status: 'APPLIED', historyHidden: false, outcome: null,
+      appliedAt: { lte: new Date(now.getTime() - plan.followUpDays * 86400000) },
+    }, select: { id: true } });
+    if (!item) continue;
+    const devices = await prisma.pushDevice.findMany({ where: { session: { userId, expiresAt: { gt: now } } } });
+    if (!devices.length) continue;
+    const claim = await prisma.careerPlan.updateMany({ where: { userId, ...due }, data: { lastReminderDay: day } });
+    if (!claim.count) continue;
+    const attempts = await Promise.allSettled(devices.map(async device => {
+      const sub = subscriptionSchema.parse(JSON.parse(decryptSecret(device.subscriptionEnc)));
+      await send(sub, JSON.stringify({ type: 'followup' }), { vapidDetails, TTL: 7200, timeout: 10000, topic: 'refill-followup' });
+    }));
+    if (attempts.every(result => result.status === 'rejected')) {
+      await prisma.careerPlan.updateMany({ where: { userId, lastReminderDay: day }, data: { lastReminderDay: null } });
+    }
+  }
+}

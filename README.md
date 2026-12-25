@@ -45,6 +45,25 @@ Set the GitHub Actions repository secrets `API_BASE_URL` (HTTPS API origin) and 
 
 The 23:00 IST crawl refreshes listings, checks closures, scores jobs against profiles, and prepares up to six curated matches per person plus their captured leads. Gemini uses each user’s saved key for outreach drafts. Editable Gmail compose links and copy buttons keep sending under user control. An unavailable Gemini key or failed generation leaves a basic draft. Applied, skipped and snoozed decisions survive crawls. The 09:00 IST digest and quarter-hour checks deliver to linked chats once per IST day when due; GitHub scheduling delays can affect delivery time.
 
+### Home and smart applications
+
+Open `/#account/home` to review the latest matches. Today uses midnight IST. Pending counts picked jobs, and a submitted application with no outcome becomes due for follow-up after five days by default. Change its stage manually in Home or Applied. Possible duplicates remain visible for review.
+
+- **Hidden jobs** uses public Telegram crawler observations and indexed LinkedIn hiring posts. Set `SERPAPI_API_KEY` on the crawl worker for LinkedIn discovery. The feed shows unverified posts first seen within 30 days.
+- **Smart applications** ranks the first six pages of each saved PDF against role and skill keywords on the API server. If text extraction fails, it uses the filename. Review the suggested PDF, supported Lever or Greenhouse answers and draft before submitting. Set `VITE_GOOGLE_CLIENT_ID` in the web build environment and enable Gmail API for direct send.
+- **Match alerts** require `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` on the API. In Settings, enable device notifications and then instant alerts. An eligible match scoring at least 80 triggers a grouped Web Push after capture or a scheduled crawl. The quarter-hour check retries missed runs. Devices start with alerts off, and only active sessions receive them.
+- **Referral ranking** uses public headline evidence. Enter a college in the referral panel to include it in the search and ranking. Verify affiliations and willingness to refer before contacting someone.
+
+### Insights and marketplace
+
+Run `npm run db:generate` for development. Apply the additive `20261225000100_career_marketplace` migration with `npm run db:deploy` as part of the database release before starting the updated API.
+
+- Open `/#account/insights` for application history, source breakdowns and referral replies. Set a 3, 5 or 7 day follow-up interval, your college for referral searches, and an exact-name company watchlist. The college can be included in Gemini referral searches. Watchlist notifications use the device match-alert setting. Daily follow-up reminders are opt-in, use registered devices, and run on the scheduled check after 09:00 IST.
+- Record actual outcomes in Applied or Referrals. The analytics count each application once per metric, using recorded changes since submission. Older applications have only their current outcome until you update them. Copying a message or opening Gmail does not record a send.
+- In `/#account/marketplace`, candidates can publish a separate search card, exclude employers by exact name, and accept or decline invitations. Acceptance shares an email address with that recruiter. Withdrawal removes future access in Refill. Previously viewed information cannot be recalled.
+- To enable approvals, set `RECRUITER_REVIEWER_IDS` on the API to trusted internal User IDs separated by commas. The default is empty. A reviewer must verify recruiter identity and company affiliation independently before approving a request under Marketplace > Review access. Account registration alone does not verify employment. A reviewer cannot approve their own account. Revocation removes search access and closes listings.
+- Approved recruiters publish roles with HTTPS application links, then search candidate cards by keyword, location and experience for an active opening. The search ranks up to 500 recently updated eligible cards and displays up to 40 results. Invitations stay inside Refill.
+
 ### Local Telegram and scheduled jobs
 
 Run `npm run dev:api` and `npm run dev:web`. With a bot token configured and no webhook origin, the API handles local Telegram polling. For local scheduling, install the Python worker with `python -m pip install -e ./worker`, then run `npm run worker` with that Python environment active. It runs the full crawl at 23:00 IST and checks due digests every 15 minutes. Use `python -m worker.cli reel-worker --drain` to process queued reels locally. Hosted deployments run the scheduled GitHub Actions workflows.

@@ -4,6 +4,7 @@ import { Check, ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react'
 import { normalizeSkillKey } from './JobFacts'
 
 export type FilterableJob = {
+  createdAt?: string
   role: string
   normalizedRole?: string | null
   company: string
@@ -22,6 +23,9 @@ export type FilterableJob = {
 }
 
 export type JobFilterState = {
+  hours: number
+  addedFrom: string
+  addedThrough: string
   role: string
   years: number
   experience: string
@@ -33,6 +37,9 @@ export type JobFilterState = {
 }
 
 export const emptyJobFilters: JobFilterState = {
+  hours: 0,
+  addedFrom: '',
+  addedThrough: '',
   role: '',
   years: -1,
   experience: '',
@@ -144,7 +151,18 @@ export function ExperienceSlider({ years, change }: { years: number, change: (va
   </label>
 }
 
-export function matchesJobFilters(job: FilterableJob, filters: JobFilterState): boolean {
+export function matchesJobFilters(job: FilterableJob, filters: JobFilterState, now = Date.now()): boolean {
+  if (filters.hours) {
+    const age = now - Date.parse(job.createdAt || '')
+    if (!Number.isFinite(age) || age < 0 || age > filters.hours * 3600000) return false
+  }
+  if (filters.addedFrom || filters.addedThrough) {
+    const added = Date.parse(job.createdAt || '')
+    if (!Number.isFinite(added)) return false
+    if (filters.addedFrom && added < Date.parse(filters.addedFrom + '+05:30')) return false
+    // The end minute includes captures up to its final millisecond.
+    if (filters.addedThrough && added >= Date.parse(filters.addedThrough + '+05:30') + 60_000) return false
+  }
   if (filters.role.trim()) {
     const q = filters.role.trim().toLowerCase()
     const roleText = `${job.role} ${job.normalizedRole || ''} ${job.company}`.toLowerCase()
@@ -204,9 +222,11 @@ export function matchesJobFilters(job: FilterableJob, filters: JobFilterState): 
 
 export function countActiveFilters(filters: JobFilterState): number {
   return (
+    (filters.hours ? 1 : 0) +
     (filters.role.trim() ? 1 : 0) +
     (filters.years >= 0 ? 1 : 0) +
     (filters.experience ? 1 : 0) +
+    (filters.addedFrom || filters.addedThrough ? 1 : 0) +
     (filters.ctc ? 1 : 0) +
     (filters.skills.length > 0 ? 1 : 0) +
     (filters.workMode ? 1 : 0) +
@@ -315,6 +335,7 @@ export function JobFiltersBar({
 
   const activeCount = countActiveFilters(filters)
   const secondaryCount =
+    (filters.addedFrom || filters.addedThrough ? 1 : 0) +
     (filters.ctc ? 1 : 0) +
     (filters.workMode ? 1 : 0) +
     (filters.source ? 1 : 0) +
@@ -347,6 +368,11 @@ export function JobFiltersBar({
       </label>
 
       <div className="stitch-filter-actions">
+        <select aria-label="Added within" className="stitch-filter-btn" value={filters.hours}
+          onChange={e => onChange({ ...filters, hours: Number(e.target.value) })}>
+          <option value={0}>Any time</option>
+          {[1, 3, 6, 24, 168].map(h => <option key={h} value={h}>{h === 168 ? 'Last 7 days' : h === 1 ? 'Last hour' : 'Last ' + h + ' hours'}</option>)}
+        </select>
         <ExperienceSlider years={filters.years} change={years => onChange({ ...filters, years })} />
         <label className="stitch-filter-select-wrap">
           <span className="sr-only">Experience</span>
@@ -428,6 +454,18 @@ export function JobFiltersBar({
                 transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
               >
                 <div className="stitch-filters-popover-grid">
+                  <label>
+                    <span>Added from (IST)</span>
+                    <input type="datetime-local" value={filters.addedFrom} max={filters.addedThrough || undefined}
+                      onChange={e => onChange({ ...filters, addedFrom: e.target.value })} />
+                  </label>
+                  <label>
+                    <span>Added through (IST)</span>
+                    <input type="datetime-local" value={filters.addedThrough} min={filters.addedFrom || undefined}
+                      onChange={e => onChange({ ...filters, addedThrough: e.target.value })} />
+                  </label>
+                  {filters.addedThrough && filters.addedFrom > filters.addedThrough &&
+                    <small role="alert">Choose an end time at or after the start.</small>}
                   <label>
                     <span>CTC / Salary</span>
                     <select value={filters.ctc} onChange={e => onChange({ ...filters, ctc: e.target.value })}>
