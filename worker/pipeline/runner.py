@@ -188,7 +188,6 @@ def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int 
 
         deduped = deduplicate_canonical_jobs(canonical)
         db_stats = {"processed": len(deduped), "inserted": 0, "updated": 0}
-        pruned = 0
 
         if not dry_run and db is not None:
             logger.info("Checking existing embeddings & upserting %d canonical jobs into Postgres...", len(deduped))
@@ -197,8 +196,6 @@ def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int 
             db_stats = db.upsert_canonical_jobs(deduped)
             db.record_observations(observations, pending_watermarks)
             db.reconcile_snapshots(snapshots)
-            if profile == "full" and source in {"all", "ats"}:
-                pruned = db.prune_stale_jobs(30)
             logger.info("Postgres upsert finished: %s", db_stats)
 
         return {
@@ -207,7 +204,6 @@ def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int 
             "raw_count": len(raw_posts),
             "llm_enriched": llm_calls,
             "canonical_count": len(deduped),
-            "pruned_stale": pruned,
             "db": db_stats,
             "sample": [j.model_dump(exclude={"embedding", "raw_source_text"}, mode="json") for j in deduped[:5]],
         }

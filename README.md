@@ -68,6 +68,12 @@ Run `npm run db:generate` for development. Apply the additive `20261225000100_ca
 
 Run `npm run dev:api` and `npm run dev:web`. With a bot token configured and no webhook origin, the API handles local Telegram polling. For local scheduling, install the Python worker with `python -m pip install -e ./worker`, then run `npm run worker` with that Python environment active. It runs the full crawl at 23:00 IST and checks due digests every 15 minutes. Use `python -m worker.cli reel-worker --drain` to process queued reels locally. Hosted deployments run the scheduled GitHub Actions workflows.
 
+### Job retention
+
+GitHub Actions runs **Prune stale public jobs** daily at 22:40 IST and on the first of each month at 05:40 IST after the compute reset. It uses the `DATABASE_URL` repository secret. For a manual run, choose **Actions → Prune stale public jobs → Run workflow**. The log reports deleted listings, expired listings and deleted crawl observations in that order.
+
+`worker/prune.sql` removes public jobs last seen and scraped more than 30 days ago unless they have a future deadline or a queue, referral, ingestion or hiring record. Stale linked listings expire in discovery, except for hiring openings. Personal listings and queue entries are preserved. Crawl observations have their own 30-day window since last seen.
+
 ### Telegram webhook
 
 Create a bot with BotFather. Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` (without @), and a random `TELEGRAM_WEBHOOK_SECRET` consisting of letters, digits, hyphens or underscores. Register the deployed HTTPS webhook using Telegram's `setWebhook` method, with `url` set to `https://YOUR_API_HOST/api/telegram/webhook`, `secret_token` set to the same webhook secret, and `allowed_updates` set to `["message"]`. Use Telegram's `getWebhookInfo` to verify registration. Keep the bot token in backend secrets.

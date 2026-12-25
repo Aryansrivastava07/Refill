@@ -341,42 +341,6 @@ class WorkerDB:
             conn.commit()
         return {"processed": len(jobs), "inserted": len(insert_rows), "updated": len(update_rows)}
 
-    def prune_stale_jobs(self, max_age_days: int = 30) -> int:
-        with self.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE "JobLead"
-                    SET "linkStatus" = 'EXPIRED', "updatedAt" = NOW()
-                    WHERE "ownerId" IS NULL
-                      AND "linkStatus" = 'OPEN'
-                      AND COALESCE("lastSeenAt", "scrapedAt") < NOW() - (%s || ' days')::INTERVAL
-                    """,
-                    (str(max_age_days),),
-                )
-                count = cur.rowcount or 0
-                # Retain application history even when a listing is shared by several users.
-                cur.execute(
-                    """
-                    DELETE FROM "QueueItem" q USING "JobLead" j
-                    WHERE q."jobLeadId" = j.id AND q.status <> 'APPLIED'
-                      AND (j.deadline + INTERVAL '1 month' <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
-                           OR (j.deadline IS NULL AND j."linkStatus" = 'EXPIRED'
-                               AND j."updatedAt" + INTERVAL '1 month' <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
-                    """
-                )
-                cur.execute(
-                    """
-                    DELETE FROM "JobLead" j
-                    WHERE (j.deadline + INTERVAL '1 month' <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
-                           OR (j.deadline IS NULL AND j."linkStatus" = 'EXPIRED'
-                               AND j."updatedAt" + INTERVAL '1 month' <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
-                      AND NOT EXISTS (SELECT 1 FROM "QueueItem" q WHERE q."jobLeadId" = j.id)
-                    """
-                )
-            conn.commit()
-        return count
-
     def claim_ingestion_task(self) -> dict[str, Any] | None:
         with self.connection() as conn:
             with conn.cursor() as cur:

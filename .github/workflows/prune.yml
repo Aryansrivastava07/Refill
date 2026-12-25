@@ -1,0 +1,28 @@
+name: Prune stale public jobs
+
+on:
+  schedule:
+    - cron: '10 17 * * *' # 22:40 IST, before the full crawl
+    - cron: '10 0 1 * *' # 05:40 IST, after the monthly compute reset
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refill-prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove stale listings and crawl observations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PGCONNECT_TIMEOUT: '15'
+        run: |
+          test -n "$DATABASE_URL" || { echo 'Missing DATABASE_URL'; exit 1; }
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f worker/prune.sql
