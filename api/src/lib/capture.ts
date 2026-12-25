@@ -1,3 +1,4 @@
+import { excludedFromDiscovery, catalogueMessage } from './cataloguePolicy.js';
 import { createHash } from 'node:crypto';
 import { applicationDate, employerOpenings, lookupJob, statedDeadline } from './jobLookup.js';
 import { env } from '../config/env.js';
@@ -355,6 +356,7 @@ export async function captureLead(
     throw new Error('Reel needs media extraction by the worker.');
   }
 
+  if (excludedFromDiscovery(finalLead)) throw new HttpError(422, catalogueMessage);
   const fallbackAnchor = input.url
     || explicitAnchor
     || (input.file ? `urn:clip:${createHash('sha256').update(input.file.base64).digest('hex').slice(0, 24)}` : '')

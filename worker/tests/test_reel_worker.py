@@ -35,7 +35,7 @@ def test_drain_finishes_other_tasks_before_reporting_terminal_failure(monkeypatc
     db.close.assert_called_once()
 
 
-def test_unreadable_reel_saves_original_link_without_inventing_job_details(monkeypatch):
+def test_unreadable_reel_keeps_task_without_creating_unclassified_job(monkeypatch):
     db = Mock()
     db.get_user_ai_context.return_value = {}
     db.save_ingestion_result.return_value = "lead"
@@ -46,10 +46,7 @@ def test_unreadable_reel_saves_original_link_without_inventing_job_details(monke
     url = "https://www.instagram.com/reel/example/"
     task = {"id": "a", "user_id": "user", "attempts": 1, "payload": {"url": url}}
 
-    assert reel_worker.process_ingestion_task(db, task) == "lead"
-    saved_task, job, score, reason, _ = db.save_ingestion_result.call_args.args
-    assert score == 0 and "pending" in reason
-    assert job.posted_at is None
-    assert saved_task == task
-    assert job.source_url == url and job.source_type == "INSTAGRAM_REEL"
-    assert job.apply_url == "" and "caption" in job.summary
+    assert reel_worker.process_ingestion_task(db, task) is None
+    db.save_ingestion_result.assert_not_called()
+    db.fail_ingestion_task.assert_called_once()
+    assert db.fail_ingestion_task.call_args.kwargs["terminal"] is True

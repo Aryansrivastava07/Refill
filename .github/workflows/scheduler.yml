@@ -2,8 +2,8 @@ name: Refill Scheduler
 
 on:
   schedule:
-    - cron: '0 */3 * * *'       # Every 3 hours: Telegram channel incremental crawl
-    - cron: '20 5,11,17,23 * * *' # Every 6 hours: Fresh India boards (JobSpy, Unstop, priority ATS)
+    - cron: '0 */3 * * *'       # Every 3 hours: JobSpy and Telegram
+    - cron: '20 5,11,17,23 * * *' # Every 6 hours: Supplementary India boards (Unstop, priority ATS)
     - cron: '30 17 * * *'       # Daily 23:00 IST: Full India crawl
     - cron: '30 * * * *'     # Check individual IST digest times for Telegram and Web Push
   workflow_dispatch:
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: ${{ fromJSON((inputs.job == 'telegram-crawl' || github.event.schedule == '0 */3 * * *') && '["telegram"]' || (inputs.job == 'full-nightly-crawl' || github.event.schedule == '30 17 * * *') && '["telegram","ats","unstop","company","jobspy-0","jobspy-1","jobspy-2","jobspy-3","jobspy-4","jobspy-5","jobspy-6","jobspy-7"]' || '["ats","unstop","jobspy"]') }}
+        source: ${{ fromJSON(inputs.job == 'telegram-crawl' && '["telegram"]' || github.event.schedule == '0 */3 * * *' && '["jobspy","telegram"]' || (inputs.job == 'full-nightly-crawl' || github.event.schedule == '30 17 * * *') && '["telegram","ats","unstop","company","jobspy-0","jobspy-1","jobspy-2","jobspy-3","jobspy-4","jobspy-5","jobspy-6","jobspy-7"]' || inputs.job == 'fresh-india-crawl' && '["jobspy","ats","unstop"]' || '["ats","unstop"]') }}
     if: >-
       (github.event_name == 'schedule' && (github.event.schedule == '0 */3 * * *' || github.event.schedule == '20 5,11,17,23 * * *' || github.event.schedule == '30 17 * * *')) ||
       (github.event_name == 'workflow_dispatch' && inputs.job != 'morning-digest')
@@ -64,7 +64,7 @@ jobs:
       COMPANY_JOB_SITEMAPS: ${{ vars.COMPANY_JOB_SITEMAPS }}
       PYTHONPATH: .
       CRAWL_PROFILE: >-
-        ${{ inputs.job == 'telegram-crawl' && 'telegram' || inputs.job == 'fresh-india-crawl' && 'fresh-india' || inputs.job == 'full-nightly-crawl' && 'full' || (github.event.schedule == '0 */3 * * *' && 'telegram' || github.event.schedule == '30 17 * * *' && 'full' || 'fresh-india') }}
+        ${{ inputs.job == 'telegram-crawl' && 'telegram' || inputs.job == 'fresh-india-crawl' && 'fresh-india' || inputs.job == 'full-nightly-crawl' && 'full' || (github.event.schedule == '0 */3 * * *' && matrix.source == 'telegram' && 'telegram' || github.event.schedule == '30 17 * * *' && 'full' || 'fresh-india') }}
       SOURCE_PARTITION: ${{ matrix.source }}
     steps:
       - name: Check out repository

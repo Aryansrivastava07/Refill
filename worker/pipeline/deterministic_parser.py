@@ -120,7 +120,7 @@ def parse_experience_bounds(text: str) -> tuple[float | None, float | None, Expe
     max_exp: float | None = None
 
     for clause in re.split(r"[\n;!?]|(?<!\d)\.\s+", re.sub(r"<[^>]+>", "\n", text)):
-        if re.search(r"\b(?:preferred|nice[- ]to[- ]have|bonus|ideally)\b", clause, re.I):
+        if re.search(r"\b(?:preferred|nice[- ]to[- ]have|bonus|ideally|optional|desirable|good[- ]to[- ]have)\b", clause, re.I):
             continue
         clause = strip_html(clause)
         upper = re.search(r"\b(?:up to|at most|maximum(?: of)?|no more than)\s+(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b", clause, re.I)

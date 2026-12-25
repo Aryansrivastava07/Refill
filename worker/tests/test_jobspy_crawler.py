@@ -16,7 +16,7 @@ def test_missing_pandas_values_preserve_listing_and_later_rows(monkeypatch):
 
     rows = [
         dict(title="Developer", company="Example", job_url_direct=Missing(),
-             job_url="https://example.org/one", date_posted=Missing(), is_remote=float("nan")),
+             job_url="https://example.org/one", experience_range="3-6 Yrs", skills="Python, SQL", date_posted=Missing(), is_remote=float("nan")),
         dict(title="Engineer", company="Example", job_url="https://example.org/two", is_remote=True),
     ]
     frame = SimpleNamespace(empty=False, to_dict=lambda orient: rows)
@@ -29,5 +29,7 @@ def test_missing_pandas_values_preserve_listing_and_later_rows(monkeypatch):
     assert len(posts) == 6
     assert posts[0].apply_url == rows[0]["job_url"]
     assert posts[0].posted_at is None
+    assert (posts[0].min_years_exp, posts[0].max_years_exp) == (3, 6)
+    assert posts[0].skills == ["Python", "SQL"]
     assert posts[0].work_mode is None
     assert posts[1].work_mode == "REMOTE"

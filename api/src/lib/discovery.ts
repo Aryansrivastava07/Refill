@@ -1,3 +1,4 @@
+import { excludedFromDiscovery } from './cataloguePolicy.js';
 import type { LinkStatus } from '@prisma/client';
 import { env } from '../config/env.js';
 import { classifyJobRegion, selectIndiaPreferredMix } from './indiaPreference.js';
@@ -47,7 +48,8 @@ function defaultAttribution(board: Board, row: Listing): string | null {
 export async function refreshBoard(board: Board) {
   const now = new Date();
   const rows = await board.load();
-  const classified = rows.map(j => ({
+  const classified = rows.filter(j => (!j.deadline || j.deadline > now) &&
+    !excludedFromDiscovery({ ...j, rawSourceText: j.description })).map(j => ({
     row: j,
     region: classifyJobRegion({
       location: j.location,

@@ -117,7 +117,7 @@ export function createApp() {
     while (page.length < 100) {
       const batch = await loadBatch(cursor);
       for (const job of batch) {
-        if (excludedFromDiscovery(job.role) || (indiaOnly && classifyJobRegion(job) === 'FOREIGN')) continue;
+        if (excludedFromDiscovery(job) || (indiaOnly && classifyJobRegion(job) === 'FOREIGN')) continue;
         page.push(job);
         if (page.length === 100) break;
       }

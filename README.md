@@ -76,6 +76,14 @@ Run `npm run db:generate` for development. Apply the additive `20261225000100_ca
 
 Run `npm run dev:api` and `npm run dev:web`. With a bot token configured and no webhook origin, the API handles local Telegram polling. For local scheduling, install the Python worker with `python -m pip install -e ./worker`, then run `npm run worker` with that Python environment active. It runs the full crawl at 23:00 IST and checks due digests hourly. Use `python -m worker.cli reel-worker --drain` to process queued reels locally. Hosted deployments check digests hourly and the reel queue every 30 minutes. The two checks share a start time on the hour in IST so the database can sleep between runs.
 
+### Technical jobs and experience
+
+JobSpy runs every three hours for rotating India searches. Direct employer boards, Unstop and supplemental feeds run every six hours. The nightly crawl covers the full query set. JobSpy requests descriptions and reads structured experience ranges. If a source rate-limits a batch, the worker can still use other boards.
+
+The API and worker share `worker/config/catalogue.json`. Technical roles qualify when the required minimum is at most three years, including 3+ and 2-6 year ranges. Titles implying seniority without a stated minimum are excluded. Other technical listings with undisclosed minimums remain visible. Classification uses title patterns and stated requirements, so ambiguous listings may be missed.
+
+Run `python -m worker.prune_catalogue` with `DATABASE_URL` set for a preview. Add `--apply` for removal. Manual and monthly prune runs include this sweep. Personal leads are preserved and linked public records are hidden instead of deleting history.
+
 ### Job retention
 
 GitHub Actions runs **Prune stale public jobs** daily at 22:40 IST and on the first of each month at 05:40 IST after the compute reset. It uses the `DATABASE_URL` repository secret. For a manual run, choose **Actions → Prune stale public jobs → Run workflow**. The log reports deleted listings, expired listings and deleted crawl observations in that order.

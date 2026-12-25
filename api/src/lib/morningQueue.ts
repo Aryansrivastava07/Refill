@@ -45,7 +45,7 @@ type Row = { jobLead: Listing; matchScore: number; matchReason?: string | null }
 
 export function availableForMatching(job: Listing, now: Date) {
   if (job.linkStatus === 'EXPIRED' || (job.deadline && job.deadline <= now)) return false;
-  return job.ownerId !== null || (job.linkStatus === 'OPEN' && !job.discoveryExcluded && !excludedFromDiscovery(job.role));
+  return !excludedFromDiscovery(job) && (job.ownerId !== null || (job.linkStatus === 'OPEN' && !job.discoveryExcluded));
 }
 
 export function reassess<T extends Row>(row: T, profile: Profile, now: Date) {

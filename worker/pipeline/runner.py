@@ -11,6 +11,7 @@ from worker.crawlers.search_index import discover_index
 from worker.crawlers.company_sites import crawl_company_sitemaps
 from worker.crawlers.telegram_crawler import crawl_telegram_channels
 from worker.crawlers.unstop_crawler import crawl_unstop
+from worker.catalogue import rejected_post
 from worker.db import WorkerDB
 from worker.models import CanonicalJob, EnrichedJobMetadata, RawJobPost
 from worker.pipeline.dedup import (
@@ -27,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 def _to_canonical(raw: RawJobPost, meta: EnrichedJobMetadata) -> CanonicalJob | None:
-    if not meta.is_valid_job_post:
+    if not meta.is_valid_job_post or rejected_post(raw, meta):
         return None
     if not meta.is_india_eligible:
         return None
@@ -138,12 +139,15 @@ def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int 
             if source in {"all", "unstop"}:
                 raw_posts.extend(crawl_unstop(pages=2 if profile == "fresh-india" else 5))
 
+        # Discard ineligible listings before LLM calls, embeddings and raw observation storage.
+        raw_count = len(raw_posts)
+        raw_posts = [post for post in raw_posts if not rejected_post(post)]
         parsed_pairs: list[tuple[RawJobPost, EnrichedJobMetadata]] = [
             (raw, deterministic_parse(raw)) for raw in raw_posts
         ]
         llm_indices = [
             i for i, (raw, meta) in enumerate(parsed_pairs)
-            if needs_llm_enrichment(raw, meta)
+            if not rejected_post(raw, meta) and needs_llm_enrichment(raw, meta)
         ][:budget]
         llm_calls = len(llm_indices)
         logger.info(
@@ -173,8 +177,12 @@ def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int 
 
         canonical: list[CanonicalJob] = []
         observations = [(post.source_channel, post.source_url, None, post.model_dump_json(),
-                         "index_lead_unverified") for post in index_posts]
+                         "index_lead_unverified") for post in index_posts if not rejected_post(post)]
+        rejected = raw_count - len(raw_posts)
         for raw, meta in parsed_pairs:
+            if rejected_post(raw, meta):
+                rejected += 1
+                continue
             job = _to_canonical(raw, meta)
             if job:
                 canonical.append(job)
@@ -201,7 +209,8 @@ def run_crawl(profile: str = "fresh-india", dry_run: bool = False, max_llm: int 
         return {
             "profile": profile,
             "dry_run": dry_run,
-            "raw_count": len(raw_posts),
+            "raw_count": raw_count,
+            "policy_rejected": rejected,
             "llm_enriched": llm_calls,
             "canonical_count": len(deduped),
             "db": db_stats,

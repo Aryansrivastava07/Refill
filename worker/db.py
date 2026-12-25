@@ -37,6 +37,7 @@ class WorkerDB:
 
         def _configure(conn):
             register_vector(conn)
+            conn.commit()  # Return the connection to the pool outside a transaction.
 
         self._pool = ConnectionPool(
             conninfo=self.dsn,
@@ -228,6 +229,8 @@ class WorkerDB:
                                 job.normalized_role,
                                 job.posted_at,
                                 job.deadline,
+                                job.raw_source_text,
+                                job.summary,
                                 existing_id,
                             )
                         )
@@ -294,6 +297,9 @@ class WorkerDB:
                             "normalizedRole" = COALESCE("normalizedRole", %s),
                             "postedAt" = COALESCE("postedAt", %s),
                             "deadline" = COALESCE(%s, "deadline"),
+                            "rawSourceText" = COALESCE(NULLIF("rawSourceText", ''), NULLIF(%s, '')),
+                            summary = CASE WHEN COALESCE("rawSourceText", '') = ''
+                                           THEN COALESCE(NULLIF(%s, ''), summary) ELSE summary END,
                             "linkStatus" = 'OPEN',
                             "updatedAt" = NOW()
                         WHERE id = %s
@@ -389,21 +395,21 @@ class WorkerDB:
             "max_attempts": row[5],
         }
 
-    def fail_ingestion_task(self, task_id: str, attempt: int, message: str) -> None:
+    def fail_ingestion_task(self, task_id: str, attempt: int, message: str, *, terminal: bool = False) -> None:
         with self.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     UPDATE "IngestionTask"
                     SET status = CASE
-                          WHEN attempts < "maxAttempts" THEN 'PENDING'::"IngestionTaskStatus"
+                          WHEN NOT %s AND attempts < "maxAttempts" THEN 'PENDING'::"IngestionTaskStatus"
                           ELSE 'FAILED'::"IngestionTaskStatus"
                         END,
                         "errorMessage" = %s,
                         "updatedAt" = NOW()
                     WHERE id = %s AND status = 'PROCESSING' AND attempts = %s
                     """,
-                    (message[:1000], task_id, attempt),
+                    (terminal, message[:1000], task_id, attempt),
                 )
             conn.commit()
 

@@ -4,12 +4,14 @@ import json
 import logging
 import os
 import random
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from worker.models import RawJobPost
+from worker.pipeline.deterministic_parser import parse_experience_bounds
 from worker.crawlers.rotation import rotating_window
 
 logger = logging.getLogger(__name__)
@@ -47,8 +49,9 @@ def crawl_jobspy(
     fresher_queries = cfg.get("fresher_junior_queries", [])
     mid_queries = cfg.get("mid_level_queries", [])
     hubs = locations_override or cfg.get("india_hubs", ["Bengaluru", "Remote"])
+    slot = int(time.time() // 10800)
     queries = queries_override or (
-        rotating_window(fresher_queries + mid_queries, 4) if profile == "fresh-india" else fresher_queries + mid_queries
+        rotating_window(fresher_queries + mid_queries, 4, slot) if profile == "fresh-india" else fresher_queries + mid_queries
     )
 
     proxies = _proxy_pool()
@@ -59,31 +62,36 @@ def crawl_jobspy(
     hours_old = 24 if profile == "fresh-india" else 72
     results: list[RawJobPost] = []
     proxy_idx = 0
+    paused = set()
 
     shard_count = max(1, int(os.getenv("JOBSPY_SHARD_COUNT", "1")))
     shard_index = int(os.getenv("JOBSPY_SHARD_INDEX", "0"))
     if not 0 <= shard_index < shard_count:
         raise ValueError("Invalid JobSpy shard index")
     for query in queries[shard_index::shard_count]:
-        target_hubs = rotating_window(hubs, 4) if profile == "fresh-india" else hubs
+        target_hubs = rotating_window(hubs, 4, slot) if profile == "fresh-india" else hubs
         for hub in target_hubs:
             for site in sites:
+                if site in paused:
+                    continue
                 kwargs: dict[str, Any] = {
                     "site_name": [site],
                     "search_term": query,
                     "location": f"{hub}, India" if hub.lower() != "remote" else "India",
                     "country_indeed": "India",
                     "hours_old": hours_old,
-                    "results_wanted": 25,
+                    # Keep detail requests bounded. Indeed supplies descriptions in search results.
+                    "results_wanted": 8 if site in {"naukri", "linkedin"} else 25,
+                    "fetch_description": site in {"naukri", "linkedin"},
                 }
-                if site == "linkedin":
-                    kwargs["linkedin_fetch_description"] = False
                 if proxies:
                     kwargs["proxies"] = [proxies[proxy_idx % len(proxies)]]
                     proxy_idx += 1
 
                 try:
                     df = scrape_jobs(**kwargs)
+                    if "429" in str(getattr(df, "attrs", {}).get("errors", {})):
+                        paused.add(site)
                     if df is not None and not df.empty:
                         for row in df.to_dict(orient="records"):
                             title = _safe_str(row.get("title"))
@@ -103,6 +111,14 @@ def crawl_jobspy(
                             comp = f"{curr} {min_amt}-{max_amt}" if min_amt and max_amt else None
                             loc = _safe_str(row.get("location")) or f"{hub}, India"
 
+                            experience = _safe_str(row.get("experience_range"))
+                            if re.fullmatch(r"\d+(?:\.\d+)?(?:\s*-\s*\d+)?\+?", experience):
+                                experience += " years"
+                            minimum, maximum, _ = parse_experience_bounds(experience)
+                            if minimum is None and re.fullmatch(r"\d+(?:\.\d+)? years", experience):
+                                minimum = float(experience.split()[0])
+                            level = _safe_str(row.get("job_level")).lower()
+                            skills = [s.strip() for s in _safe_str(row.get("skills")).split(",") if s.strip()]
                             results.append(
                                 RawJobPost(
                                     source_channel=f"jobspy:{site}",
@@ -115,6 +131,11 @@ def crawl_jobspy(
                                     source_url=source_url,
                                     location=loc,
                                     description=_safe_str(row.get("description")),
+                                    skills=skills,
+                                    min_years_exp=minimum,
+                                    max_years_exp=maximum,
+                                    experience_level="SENIOR" if re.search(r"\b(senior|director|executive)\b", level) else None,
+                                    eligibility=experience or None,
                                     posted_at=posted_at,
                                     compensation=comp,
                                     work_mode="REMOTE" if _safe_str(row.get("is_remote")).lower() in {"true", "1"} else None,

@@ -692,7 +692,7 @@ async function defaultLoadOpenJobs(intent: SearchIntent, after?: { scrapedAt: Da
 function collectMatches(candidates: SearchCandidate[], intent: SearchIntent, origin: 'open_jobs' | 'web_crawl',
   seen: Set<string>, groups: Map<string, SearchResult[]>) {
   for (const job of candidates) {
-    if ((job.deadline && job.deadline.getTime() <= Date.now()) || excludedFromDiscovery(job.role)) continue;
+    if ((job.deadline && job.deadline.getTime() <= Date.now()) || excludedFromDiscovery(job)) continue;
     let key: string;
     try {
       key = leadKey(job.company, job.role, job.applyUrl || job.sourceUrl || job.id);

@@ -1,3 +1,4 @@
+import { excludedFromDiscovery, catalogueMessage } from '../lib/cataloguePolicy.js';
 import express, { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -112,6 +113,7 @@ marketplace.post('/openings', limit, handle(async (req, res) => {
     compensation: z.string().trim().max(140), summary: z.string().trim().min(30).max(4000),
     deadline: z.coerce.date().refine(d => d.getTime() > Date.now(), 'Choose a future deadline.'),
   }).strict().parse(req.body);
+  if (excludedFromDiscovery(data)) throw new HttpError(422, catalogueMessage);
   const dedupeKey = leadKey(recruiter.company, data.role, data.applyUrl);
   const scopeKey = 'employer:' + recruiter.id;
   if (await prisma.jobLead.findUnique({ where: { scopeKey_dedupeKey: { scopeKey, dedupeKey } }, select: { id: true } }))

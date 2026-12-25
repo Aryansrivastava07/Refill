@@ -323,9 +323,9 @@ export function PublicJobs({ personal }: { personal: boolean }) {
   return <main className="workspace stitch-main">
     <div className="stitch-page-head">
       <div>
-        <div className="eyebrow">India-first boards &amp; web crawl</div>
+        <div className="eyebrow">Technical jobs · India first</div>
         <h1>Open roles</h1>
-        <p className="stitch-page-sub">Prioritizes latest India openings from Naukri, Indeed, Unstop, Internshala &amp; portals; checks open jobs first, then crawls live.</p>
+        <p className="stitch-page-sub">Roles requiring up to 3 years of experience. Some employers don’t specify a minimum, so check the listing before applying.</p>
       </div>
     </div>
 

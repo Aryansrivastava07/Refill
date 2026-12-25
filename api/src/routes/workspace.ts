@@ -1,3 +1,4 @@
+import { excludedFromDiscovery, catalogueMessage } from '../lib/cataloguePolicy.js';
 import express, { Router } from 'express';
 import { env } from '../config/env.js';
 import { answerApplicationQuestion } from '../lib/applyAssistant.js';
@@ -406,6 +407,7 @@ workspace.get('/hiring-posts', handle(async (_req, res) => {
     const post = z.object({ title: z.string(), description: z.string() }).safeParse(payload);
     if (!post.success) return [];
     const { title, description } = post.data;
+    if (excludedFromDiscovery({ role: title, rawSourceText: description })) return [];
     if (channel.startsWith('telegram:')) {
       if (!/^https:\/\/t\.me\/\w+\/\d+$/.test(url)) return [];
       const text = title + ' ' + description;
@@ -544,6 +546,7 @@ workspace.post('/leads/save', express.json({ limit: '16kb' }), handle(async (req
         attribution: ('listing' in input ? input.listing.attribution : null) ?? 'Web search',
       };
 
+  if (excludedFromDiscovery(item)) throw new HttpError(422, catalogueMessage);
   if (item.deadline && item.deadline <= new Date()) throw new HttpError(410, 'Applications have closed.');
   const requirements = {
     minYearsExp: item.minYearsExp, maxYearsExp: item.maxYearsExp,
@@ -671,6 +674,7 @@ workspace.post('/leads/:id/reextract', aiLimit, express.json({ limit: '100kb' })
   if (!enriched.applyUrl && !cleanExistingApply && /^Saved Hiring /.test(enriched.role)) {
     throw new HttpError(422, 'Could not identify the job. Please paste its caption or application link.');
   }
+  if (excludedFromDiscovery(enriched)) throw new HttpError(422, catalogueMessage);
   const updatedLead = await prisma.jobLead.update({
     where: { id: existing.id },
     data: { ...enriched, deadline: enriched.deadline ?? existing.deadline, applyUrl: enriched.applyUrl || cleanExistingApply },

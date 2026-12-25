@@ -18,6 +18,7 @@ import httpx
 from bs4 import BeautifulSoup
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from worker.catalogue import exclusion
 from worker.db import WorkerDB
 from worker.crawlers.shared_jobs import lookup_shared_job, public_page, stated_deadline
 from worker.models import CanonicalJob, EnrichedJobMetadata, RawJobPost
@@ -183,7 +184,7 @@ def _extract_gemini_multimodal(api_key: str, text_prompt: str, media_bytes: byte
     return None
 
 
-def process_ingestion_task(db: WorkerDB, task: dict[str, Any]) -> str:
+def process_ingestion_task(db: WorkerDB, task: dict[str, Any]) -> str | None:
     payload = task["payload"]
     user_id = task["user_id"]
     raw_url = str(payload.get("url") or "").strip()
@@ -300,6 +301,11 @@ def process_ingestion_task(db: WorkerDB, task: dict[str, Any]) -> str:
         is_india_eligible=meta.is_india_eligible,
         india_cities=cities,
     )
+    if exclusion(job.role, job.min_years_exp, job.experience_level, job.experience_text,
+                 job.eligibility, job.raw_source_text, job.summary):
+        db.fail_ingestion_task(task["id"], task["attempts"],
+                               "Only technical roles requiring at most 3 years are accepted.", terminal=True)
+        return None
     job.embedding_text = build_job_embedding_text(job)
     embed_canonical_jobs([job], api_key=api_key or None)
 

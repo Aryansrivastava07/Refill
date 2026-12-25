@@ -9,6 +9,7 @@ import { assess, adviceSchema, cachedReport } from '../lib/copilot.js';
 import { jobDetails } from '../lib/jobDetails.js';
 import { callLightweightFallback, configuredLightweightProviders, redactContactPii } from '../lib/lightweightLlm.js';
 import { normalizeLinkedInProfileUrl } from '../lib/referralFinder.js';
+import { excludedFromDiscovery } from '../lib/cataloguePolicy.js';
 import { skillKey } from '../lib/matching.js';
 
 export const career = Router();
@@ -49,10 +50,13 @@ career.get('/watchlist', handle(async (_, res) => {
     where: { ownerId: null, discoveryExcluded: false, linkStatus: 'OPEN',
       company: { in: companies, mode: 'insensitive' },
       OR: [{ deadline: null }, { deadline: { gt: new Date() } }] },
-    select: { id: true, role: true, company: true, location: true, applyUrl: true, createdAt: true, compensation: true },
+    select: { id: true, role: true, company: true, location: true, applyUrl: true, createdAt: true, compensation: true,
+      minYearsExp: true, experienceText: true, experienceLevel: true, rawSourceText: true, summary: true, eligibility: true },
     orderBy: { createdAt: 'desc' }, take: 100,
   }) : [];
-  res.json({ companies, jobs });
+  res.json({ companies, jobs: jobs.filter(job => !excludedFromDiscovery(job))
+    .map(({ id, role, company, location, applyUrl, createdAt, compensation }) =>
+      ({ id, role, company, location, applyUrl, createdAt, compensation })) });
 }));
 
 career.post('/referrals/:id', limit, handle(async (req, res) => {
