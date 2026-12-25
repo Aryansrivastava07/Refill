@@ -29,7 +29,7 @@ def _safe_str(val: Any) -> str:
     if val is None:
         return ""
     text = str(val).strip()
-    return "" if text.lower() in ("nan", "none", "nat") else text
+    return "" if text.lower() in ("nan", "none", "nat", "<na>") else text
 
 
 def crawl_jobspy(
@@ -87,14 +87,14 @@ def crawl_jobspy(
                     if df is not None and not df.empty:
                         for row in df.to_dict(orient="records"):
                             title = _safe_str(row.get("title"))
-                            apply_url = _safe_str(row.get("job_url_direct") or row.get("job_url"))
+                            apply_url = _safe_str(row.get("job_url_direct")) or _safe_str(row.get("job_url"))
                             source_url = _safe_str(row.get("job_url")) or apply_url
                             company = _safe_str(row.get("company"))
                             if not (title and apply_url):
                                 continue
                             posted_raw = row.get("date_posted")
                             posted_at = None
-                            if hasattr(posted_raw, "year"):
+                            if _safe_str(posted_raw) and hasattr(posted_raw, "year"):
                                 posted_at = datetime(posted_raw.year, posted_raw.month, posted_raw.day, tzinfo=timezone.utc)
 
                             min_amt = _safe_str(row.get("min_amount"))
@@ -117,7 +117,7 @@ def crawl_jobspy(
                                     description=_safe_str(row.get("description")),
                                     posted_at=posted_at,
                                     compensation=comp,
-                                    work_mode="REMOTE" if bool(row.get("is_remote")) else None,
+                                    work_mode="REMOTE" if _safe_str(row.get("is_remote")).lower() in {"true", "1"} else None,
                                 )
                             )
                 except Exception as exc:

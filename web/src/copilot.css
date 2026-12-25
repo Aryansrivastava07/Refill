@@ -1,0 +1,18 @@
+.career-copilot {
+  display: grid; gap: .85rem; min-width: 0; padding: 1rem; margin-block: .8rem;
+  background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+  overflow-wrap: anywhere; text-align: left;
+}
+.career-copilot strong { display: inline-flex; align-items: center; gap: .4rem; color: var(--emerald-fg); }
+.career-copilot :is(p,li) { white-space: pre-line; font-size: .88rem; line-height: 1.6; margin: 0; }
+.career-copilot :is(h4,ul,ol) { margin: 0; }
+.career-copilot :is(ul,ol) { padding-inline-start: 1.25rem; }
+.career-copilot li + li { margin-top: .5rem; }
+.career-copilot button { justify-self: start; }
+.career-copilot summary { font-size: .85rem; font-weight: 600; cursor: pointer; }
+.career-copilot details[open] p { margin-block: .6rem; }
+.copilot-sections { display: flex; flex-wrap: wrap; gap: .35rem; }
+.copilot-sections button { font-size: .8rem; min-height: 34px; padding: .4rem .65rem; }
+.copilot-sections button[aria-pressed=true] { background: var(--emerald-bg); color: var(--emerald-fg); border-color: var(--emerald-border); }
+.copilot-tools { display: grid; gap: .6rem; border-top: 1px solid var(--line); padding-top: .8rem; }
+.copilot-tools p { font-size: .8rem; color: var(--sub); }

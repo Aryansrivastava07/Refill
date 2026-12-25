@@ -54,6 +54,14 @@ Open `/#account/home` to review the latest matches. Today uses midnight IST. Pen
 - **Match alerts** require `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` on the API. In Settings, enable device notifications and then instant alerts. An eligible match scoring at least 80 triggers a grouped Web Push after capture or a scheduled crawl. The quarter-hour check retries missed runs. Devices start with alerts off, and only active sessions receive them.
 - **Referral ranking** uses public headline evidence. Enter a college in the referral panel to include it in the search and ranking. Verify affiliations and willingness to refer before contacting someone.
 
+### Career Copilot
+
+Sign in, fill in your profile and open **Details → Career Copilot → Review fit** on a saved lead or indexed discovery job. Save a live web search result first. The review uses the same eligibility and scoring rules as the queue. Open roles scoring at least 70 without a stretch requirement get an Apply recommendation. Missing information triggers review. Nothing is submitted.
+
+The basic review, practice questions and editable-by-copy drafts work without a model. For personalized drafts choose Gemini or, when configured on the API, Groq. Gemini also supports company research with source links. Drafts use job and profile evidence. Research receives just the employer and role. Successful model responses are cached in process for up to 15 minutes by account and job/profile revision. No new database tables or background model calls are required.
+
+**Use with CareerOps** copies the listing for a local [career-ops](https://github.com/career-ops-hq/career-ops) session. Refill implements its own review workflow and does not run a CLI on the server.
+
 ### Insights and marketplace
 
 Run `npm run db:generate` for development. Apply the additive `20261225000100_career_marketplace` migration with `npm run db:deploy` as part of the database release before starting the updated API.

@@ -181,6 +181,13 @@ function postingFreshness(postedAt: Opening['postedAt'], now: Date) {
 
 export type MatchDecision = 'eligible' | 'review' | 'excluded';
 
+export function candidateSkills(profile: Candidate) {
+  const have = new Set(profile.skills.map(skillKey));
+  const evidence = cleanDescription([profile.rawResumeText, ...(profile.projects || [])].filter(Boolean).join(' '));
+  for (const s of evidence.match(skillScanRegex) || []) have.add(skillKey(s));
+  return have;
+}
+
 export function evaluateMatch(job: Opening, profile: Candidate | null, now = new Date()): {
   decision: MatchDecision; matchScore: number; matchReason: string; stretch?: boolean;
 } {
@@ -253,11 +260,7 @@ export function evaluateMatch(job: Opening, profile: Candidate | null, now = new
   }
 
   // Gather candidate skills from explicit profile.skills plus skills evidenced in resume/projects
-  const have = new Set(profile.skills.map(skillKey));
-  const candidateEvidence = cleanDescription([profile.rawResumeText, ...(profile.projects || [])].filter(Boolean).join(' '));
-  if (candidateEvidence) {
-    for (const s of candidateEvidence.match(skillScanRegex) || []) have.add(skillKey(s));
-  }
+  const have = candidateSkills(profile);
 
   const matched: string[] = [];
   const adjacent: string[] = [];

@@ -6,6 +6,7 @@ import { motion } from 'motion/react'
 import { BookmarkPlus, Check, Clipboard, Clock3, ExternalLink, Globe, Inbox, Loader2, Mail, MapPin, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react'
 import { SwipeCard } from './SwipeCard'
 import { CvBuilder } from './CvBuilder'
+import { CareerCopilot } from './CareerCopilot'
 import { Dialog } from './Dialog'
 import { JobFacts, MatchDetails, matchedSkillSet, normalizeSkillKey, type Facts } from './JobFacts'
 import { emptyJobFilters, JobFiltersBar, matchesJobFilters, countActiveFilters, type JobFilterState } from './JobFilters'
@@ -466,6 +467,7 @@ export function PublicJobs({ personal }: { personal: boolean }) {
         </div>
         <AddedAt value={detail.createdAt} />
         <ApplyBy deadline={detail.deadline} />
+        {personal && !('origin' in detail && detail.origin === 'web_crawl') && <CareerCopilot key={detail.id} job={detail}/>}
         <JobFacts {...detail} candidateSkills={candidateSkills} onAddSkill={personal ? addPublicSkill : undefined} />
         <ReferralFinderPanel company={detail.company} role={detail.role} location={detail.location} personal={Boolean(personal)} autoLoad />
         <div className="stitch-modal-footer-split">
@@ -609,6 +611,7 @@ function LeadDetailView({
       <ApplyBy deadline={j.deadline} />
     </div>
     <Links job={j} expired={isExpired}/>
+    <CareerCopilot key={j.id + lead.status} job={j}/>
     <JobFacts {...j} candidateSkills={candidateSkills} matchReason={lead.matchReason} onAddSkill={onAddSkill}/>
     {j.sharedContent && (isForwardedLead(j) || j.sharedContent !== j.summary) && (
       <section className="shared-content-box" aria-label="Shared content">
