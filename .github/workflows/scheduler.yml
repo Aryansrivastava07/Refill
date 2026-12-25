@@ -5,7 +5,7 @@ on:
     - cron: '0 */3 * * *'       # Every 3 hours: Telegram channel incremental crawl
     - cron: '20 5,11,17,23 * * *' # Every 6 hours: Fresh India boards (JobSpy, Unstop, priority ATS)
     - cron: '30 17 * * *'       # Daily 23:00 IST: Full India crawl
-    - cron: '*/15 * * * *'     # Check individual IST digest times for Telegram and Web Push
+    - cron: '30 * * * *'     # Check individual IST digest times for Telegram and Web Push
   workflow_dispatch:
     inputs:
       job:
@@ -108,7 +108,7 @@ jobs:
 
   morning-digest:
     if: >-
-      (github.event_name == 'schedule' && github.event.schedule == '*/15 * * * *') ||
+      (github.event_name == 'schedule' && github.event.schedule == '30 * * * *') ||
       (github.event_name == 'workflow_dispatch' && inputs.job == 'morning-digest')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -125,16 +125,16 @@ jobs:
           test -n "${API_BASE_URL:-}" || { echo "Missing API_BASE_URL Actions secret"; exit 1; }
           test -n "${CRON_SECRET:-}" || { echo "Missing CRON_SECRET Actions secret"; exit 1; }
 
-      - name: Wait for API and database
+      - name: Wait for API
         shell: bash
         run: |
           BASE_URL="${API_BASE_URL%/}"
           for attempt in $(seq 1 12); do
-            RESP=$(curl -sS --max-time 45 "$BASE_URL/api/health" || true)
-            if echo "$RESP" | jq -e '.database == "connected"' > /dev/null 2>&1; then
+            RESP=$(curl -sS --max-time 45 "$BASE_URL/healthz" || true)
+            if echo "$RESP" | jq -e '.ok == true' > /dev/null 2>&1; then
               exit 0
             fi
-            echo "Attempt $attempt: waiting for $BASE_URL/api/health (got: ${RESP:-unreachable})"
+            echo "Attempt $attempt: waiting for $BASE_URL/healthz (got: ${RESP:-unreachable})"
             sleep 10
           done
           exit 1

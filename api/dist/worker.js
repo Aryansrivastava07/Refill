@@ -24,10 +24,10 @@ async function nightlyCrawl() {
 }
 async function scheduleDigests() {
     const job = 'morning-digest';
+    const period = 60 * 60 * 1000;
     for (;;) {
         try {
             const now = Date.now();
-            const period = 900000;
             const since = new Date(Math.floor(now / period) * period);
             const ran = await prisma.cronRun.findFirst({ where: { jobType: 'MORNING_DIGEST', startedAt: { gte: since } }, select: { id: true } });
             if (!ran) {
@@ -39,7 +39,7 @@ async function scheduleDigests() {
         catch {
             console.error('Could not check the local schedule for', job);
         }
-        await delay(60000);
+        await delay(period - Date.now() % period);
     }
 }
 await Promise.all([nightlyCrawl(), scheduleDigests()]);

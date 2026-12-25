@@ -66,7 +66,7 @@ Run `npm run db:generate` for development. Apply the additive `20261225000100_ca
 
 ### Local Telegram and scheduled jobs
 
-Run `npm run dev:api` and `npm run dev:web`. With a bot token configured and no webhook origin, the API handles local Telegram polling. For local scheduling, install the Python worker with `python -m pip install -e ./worker`, then run `npm run worker` with that Python environment active. It runs the full crawl at 23:00 IST and checks due digests every 15 minutes. Use `python -m worker.cli reel-worker --drain` to process queued reels locally. Hosted deployments run the scheduled GitHub Actions workflows.
+Run `npm run dev:api` and `npm run dev:web`. With a bot token configured and no webhook origin, the API handles local Telegram polling. For local scheduling, install the Python worker with `python -m pip install -e ./worker`, then run `npm run worker` with that Python environment active. It runs the full crawl at 23:00 IST and checks due digests hourly. Use `python -m worker.cli reel-worker --drain` to process queued reels locally. Hosted deployments check digests hourly and the reel queue every 30 minutes. The two checks share a start time on the hour in IST so the database can sleep between runs.
 
 ### Job retention
 

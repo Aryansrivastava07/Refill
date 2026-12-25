@@ -71,7 +71,7 @@ export function Connections() {
     <article className="panel integration-card">
       <div className="integration-body">
         <h2>Morning digest</h2>
-        <p>Get alerts through linked Telegram and enabled devices. We check for matches every 15 minutes after your chosen time.</p>
+        <p>Get alerts through linked Telegram and enabled devices. We check for due digests hourly, so delivery may be up to an hour after your chosen time.</p>
       </div>
       <form className="integration-foot digest-form" key={settings.digestTimeIst + settings.digestEnabled} onSubmit={e => { e.preventDefault(); const data = new FormData(e.currentTarget); void run(async () => { await request(path + '/digest', 'PUT', { digestEnabled: data.has('enabled'), digestTimeIst: data.get('time') }); showToast('Digest preferences saved.', 'success') }) }}>
         <label className="digest-toggle"><input type="checkbox" name="enabled" defaultChecked={settings.digestEnabled}/> Enable digest</label>
